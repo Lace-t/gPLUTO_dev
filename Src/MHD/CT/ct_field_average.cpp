@@ -9,6 +9,42 @@
 ////////////////////////////////////////////////////////////////////////
 #include "gpluto.hpp"
 
+#if PHYSICS == RMHD && !defined(_OPENACC) && !defined(_OPENMP)
+#include <cstdio>
+#include <cstdlib>
+
+static void LogRMHDCTReject(Data *data, Grid *grid, int i, int j, int k,
+                            const char *reason, const double *u, const double *b)
+{
+  static const bool enabled = std::getenv("PLUTO_CT_REJECT_LOG") != nullptr;
+  if (!enabled) return;
+  static FILE *out = nullptr;
+  if (!out) {
+    char path[64];
+    std::snprintf(path, sizeof(path), "ct-reject.rank%04d.log", g_rank);
+    out = std::fopen(path, "w");
+    if (!out) QuitPLUTO("Cannot open CT rejection log", 1);
+    std::fprintf(out, "# U: D Sx Sy Sz Bx By Bz ENG (orthonormal); "
+                      "V_stage: rho vx vy vz p Bx By Bz (stored stage values); "
+                      "B_ct: orthonormal mean of faces\n");
+  }
+  std::fprintf(out, "step=%ld stage=%d mode=%d time=%.17g "
+                    "ijk=%d,%d,%d xyz=%.17g,%.17g,%.17g reason=%s",
+               long(g_stepNumber), g_intStage, int(data->integration_mode),
+               data->run_config->time, grid->beg[0] + i - grid->lbeg[0],
+               grid->beg[1] + j - grid->lbeg[1], grid->beg[2] + k - grid->lbeg[2],
+               grid->xC[0][i], grid->xC[1][j], grid->xC[2][k], reason);
+  const int cons[] = {RHO, MX1, MX2, MX3, BX1, BX2, BX3, ENG};
+  const int prim[] = {RHO, VX1, VX2, VX3, PRS, BX1, BX2, BX3};
+  std::fprintf(out, " U=");
+  for (int n : cons) std::fprintf(out, " %.17g", u[n]);
+  std::fprintf(out, " V_stage=");
+  for (int n : prim) std::fprintf(out, " %.17g", data->Vc(i,j,k,n));
+  std::fprintf(out, " B_ct= %.17g %.17g %.17g\n", b[0], b[1], b[2]);
+  std::fflush(out);
+}
+#endif
+
 // Similar to DOT_PRODUCT, but only for the included dimensions.
 // The energy correction step requires only to replace cell-centered
 // magnetic field with averaged staggered fields that exist
@@ -70,7 +106,7 @@
   \param [in]   grid         pointer to Grid structure
 */
 ////////////////////////////////////////////////////////////////////////
-void CT_AverageStaggeredFields (Data *data, int ct_eng_corr, RBox *box, Grid *grid)
+void CT_AverageStaggeredFields (Data *data, int ct_eng_corr, RBox *box, Grid *grid, int allow_pressure_fix)
 {
   int    i, j, k, nv;
   #if (GEOMETRY != CARTESIAN) || (PHYSICS != GRMHD)
@@ -131,6 +167,10 @@ void CT_AverageStaggeredFields (Data *data, int ct_eng_corr, RBox *box, Grid *gr
   #pragma acc parallel loop collapse(3) \
               present(grid, data) copyin(box,Bc0,Ec0) private(u[:NVAR])
   BOX_LOOP(*box, i,j,k){
+#if PHYSICS == RMHD && CT_RMHD_CONSISTENT
+    // The final repair pass retries only failed CT cells on their saved FV U.
+    if (allow_pressure_fix && !(data->flag(i,j,k) & FLAG_PCP_CT_FAIL)) continue;
+#endif
 #if PHYSICS == RMHD && PCP_FOFC == YES
     if (local && !cells(i,j,k)) continue;
 #endif
@@ -305,11 +345,19 @@ void CT_AverageStaggeredFields (Data *data, int ct_eng_corr, RBox *box, Grid *gr
 
     #if PHYSICS == RMHD && CT_RMHD_CONSISTENT
     // A new average invalidates any primitive from an earlier CT correction.
-    data->flag(i,j,k) &= ~FLAG_PCP_CT_READY;
+    data->flag(i,j,k) &= ~(FLAG_PCP_CT_READY | FLAG_PCP_CT_FAIL);
     if (ct_eng_corr) {
       double prim[NVAR];
-      if (CT_RMHD_CorrectCell(u, prim, Bf, rc)) {
+      const int rejection = CT_RMHD_CorrectCell(u, prim, Bf, rc, allow_pressure_fix);
+      if (rejection) {
         data->flag(i,j,k) |= FLAG_PCP_CT_FAIL;
+#if !defined(_OPENACC) && !defined(_OPENMP)
+        const char *reasons[] = {"", "nonfinite_fv_u", "nonfinite_ct_b",
+                                 "fv_recovery", "invalid_primitive",
+                                 "nonfinite_remap", "remap_criterion"};
+        LogRMHDCTReject(data, grid, i, j, k, reasons[rejection], u, Bf);
+#endif
+        continue;
       } else {
         #if GEOMETRY != CARTESIAN
         OrthoToCons(u,metric);
@@ -419,6 +467,10 @@ mynvtxstop_();
   #pragma omp target teams distribute parallel for collapse(3) map(to:box[:1])
   #pragma acc parallel loop collapse(3) present(grid, data, Bc0) copyin(box)
   BOX_LOOP(*box, i,j,k){
+#if PHYSICS == RMHD && CT_RMHD_CONSISTENT
+    // The final repair pass retries only failed CT cells on their saved FV U.
+    if (allow_pressure_fix && !(data->flag(i,j,k) & FLAG_PCP_CT_FAIL)) continue;
+#endif
 #if PHYSICS == RMHD && PCP_FOFC == YES
     if (local && !cells(i,j,k)) continue;
 #endif
@@ -445,8 +497,12 @@ mynvtxstop_();
     #if PHYSICS == RMHD && (PCP_NR == YES || PCP_FOFC == YES || FALLBACK_MODE == FALLBACK_RECOMPUTE || CT_RMHD_CONSISTENT == YES)
     if (RMHD_PCP_Recover(uc, vc, rc, 0)) {
       data->flag(i,j,k) |= FLAG_PCP_CT_FAIL;
+#if !defined(_OPENACC) && !defined(_OPENMP)
+      LogRMHDCTReject(data, grid, i, j, k, "ct_energy_recovery", uc, uc + BX1);
+#endif
       continue;
     }
+    data->flag(i,j,k) &= ~FLAG_PCP_CT_FAIL;
     #endif
 
     double Bc2 = DOT_PRODUCT(Bc, Bc);

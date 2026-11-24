@@ -176,6 +176,44 @@ int main()
     ++failures;
   }
 
+  // Actual rejected FV candidate from GRE/r5_ct, step 6476.
+  double fv[NVAR] = {0}, ct_b[3] = {
+      0.0017411138618639017, 0.00070150117038433554, 0.00021165575715868259};
+  fv[RHO] = 1.0039800648822773e-6;
+  fv[MX1] = -9.3116053323972796e-8;
+  fv[MX2] = 7.9386316050167074e-7;
+  fv[MX3] = 2.2366874614062325e-5;
+  fv[BX1] = 0.0017460115250846136;
+  fv[BX2] = 0.000709612587209633;
+  fv[BX3] = 0.00016331263217615678;
+  fv[ENG] = 2.1423338982423469e-5;
+#if NTRACER > 0
+  fv[TRC] = 0.37 * fv[RHO];
+#endif
+  double saved_fv[NVAR], recovered_ct[NVAR];
+  for (int n=0;n<NVAR;++n) {
+    saved_fv[n]=fv[n];
+    recovered_ct[n]=-123.;
+  }
+  if (!CT_RMHD_CorrectCell(fv, recovered_ct, ct_b, rc)) ++failures;
+  for (int n=0;n<NVAR;++n) {
+    if (fv[n]!=saved_fv[n] || recovered_ct[n]!=-123.) ++failures;
+  }
+  if (CT_RMHD_CorrectCell(fv, recovered_ct, ct_b, rc, 1) ||
+      !RMHD_PCP_Check(fv) || fv[RHO]!=saved_fv[RHO] ||
+      !(recovered_ct[PRS]>0.)) ++failures;
+  for (int n=0;n<3;++n) {
+    if (fv[BX1+n]!=ct_b[n]) ++failures;
+  }
+#if NTRACER > 0
+  if (fv[TRC]!=saved_fv[TRC]) ++failures;
+#endif
+  double remapped[NVAR];
+  PrimToCons(recovered_ct, remapped, rc);
+  for (int n=0;n<NFLX;++n) {
+    if (fabs(remapped[n]-fv[n])>1.e-12*fmax(fabs(fv[n]),1.e-20)) ++failures;
+  }
+
   printf("PCP kernel tests: %d failures\n", failures);
   return failures ? 1 : 0;
 }

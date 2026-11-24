@@ -73,20 +73,28 @@ for mode in MODES:
     command(['./test_pcp'], work, 'unit.log')
     run(work, mode, 'normal')
     shutil.copy2(work/'data.0001.dbl', work/'normal.dbl')
-    for fault in ['fofc', 'failsafe']:
+    for fault in ['fofc', 'failsafe', 'pressurefix']:
         command([sys.executable, str(HERE/'inject_stage.py'),
                  str(ROOT/'Src/update_stage.cpp'), fault], work, fault+'.prepare.log')
         command(make_args, work, fault+'.build.log')
         text = run(work, mode, fault)
         if 'PCP: stage=1 pass=0 retry=0 rejected=1' not in text:
             raise RuntimeError(mode+': rejection not exercised')
-        if fault == 'failsafe' and ('pass=3 retry=0' not in text or 'PCP PressureFix: stage=1 retry=0' not in text or '[Fallback] retry=1' not in text or 't = 5.000000e-05' not in text):
-            raise RuntimeError(mode+': rollback/halving not exercised')
-        if fault == 'failsafe' and text.index('pass=3 retry=0') > text.index('PCP PressureFix: stage=1 retry=0'):
-            raise RuntimeError(mode+': PressureFix ran before FOFC exhausted its passes')
+        if fault == 'failsafe':
+            events = [
+                'PCP: stage=1 pass=1 retry=0 rejected=1',
+                'PCP PressureFix: stage=1 retry=0 rejected=1',
+                'Fallback success: t=0.0000e+00 dt=5.0000e-05 halvings=1',
+            ]
+            positions = [text.find(event) for event in events]
+            if -1 in positions or positions != sorted(positions):
+                raise RuntimeError(mode+': expected FOFC rejection, PressureFix rejection, and fallback halving in order')
+        if fault == 'pressurefix':
+            if 'PCP PressureFix: stage=1 retry=0 rejected=0' not in text or 'Fallback success:' in text:
+                raise RuntimeError(mode+': CT pressure repair did not accept the candidate at the original dt')
         if fault == 'fofc' and 'PCP PressureFix:' in text:
             raise RuntimeError(mode+': successful FOFC unexpectedly reached PressureFix')
-    results[mode] = {'kernel':'passed', 'normal':'passed', 'fofc':'passed', 'failsafe':'passed'}
+    results[mode] = {'kernel':'passed', 'normal':'passed', 'fofc':'passed', 'failsafe':'passed', 'ct_pressurefix':'passed'}
     print(mode, results[mode], flush=True)
 
 # Compare physical arrays from the normal runs, before fault injection.

@@ -227,7 +227,7 @@ void RMHD_PCP_SetFallback(const double *, double *, RunConfig &);
 #pragma acc routine seq
 int RMHD_PCP_Recover(double *, double *, RunConfig &, int, uint32_t = 0);
 #pragma acc routine seq
-int CT_RMHD_CorrectCell(double *, double *, const double *, RunConfig &);
+int CT_RMHD_CorrectCell(double *, double *, const double *, RunConfig &, int allow_pressure_fix = 0);
 #pragma omp end declare target
 void RMHD_PCP_LimitFaces(Data *, Grid *, RBox *, int);
 #if PCP_FOFC == YES

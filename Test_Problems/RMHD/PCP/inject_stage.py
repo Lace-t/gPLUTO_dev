@@ -17,4 +17,8 @@ code='''
 needle='  mynvtxstop_();\n}\n\n////////////////////////////////////////////////////////////////////////\n/*! \n  Note:'
 assert needle in src
 src=src.replace(needle,code+needle,1)
+if mode == 'pressurefix':
+    src=src.replace(
+        'dUc(box->iend,box->jbeg,box->kbeg,RHO)=-2.0*data->Uc(box->iend,box->jbeg,box->kbeg,RHO);',
+        'dUc(box->iend,box->jbeg,box->kbeg,ENG)=-2.0*data->Uc(box->iend,box->jbeg,box->kbeg,ENG);')
 Path('update_stage.cpp').write_text(src)

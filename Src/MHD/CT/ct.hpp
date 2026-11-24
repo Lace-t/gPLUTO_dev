@@ -115,7 +115,7 @@
 ////////////////////////////////////////////////////////////////////////
 
 void CT_AllocateEMF (EMF *, Grid *);
-void CT_AverageStaggeredFields (Data *, int, RBox *, Grid *);
+void CT_AverageStaggeredFields (Data *, int, RBox *, Grid *, int allow_pressure_fix = 0);
 void CT_CheckDivB (const Ary3D (&)[6], Grid *, RBox *);
 void CT_ComputeEMF (const Data *, Grid *, RBox *);
 void CT_ComputeCenterEMF(const Data *, const Grid *);

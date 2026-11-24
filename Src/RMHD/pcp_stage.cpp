@@ -823,7 +823,7 @@ static int PCPRecoverStageImpl(Data *data, Grid *grid, RBox &box,
       data->flag(i, j, k) |= FLAG_PCP_FOFC | FLAG_FALLBACK;
       ++bad;
     } else {
-      data->flag(i, j, k) &= ~FLAG_FALLBACK;
+      data->flag(i, j, k) &= ~(FLAG_FALLBACK | FLAG_PCP_CT_FAIL | FLAG_PCP_CT_READY);
 #if GEOMETRY != CARTESIAN
       OrthoToCons(u, metric);
 #endif
@@ -860,6 +860,17 @@ static int PCPRecoverStage(Data *data, Grid *grid, RBox &box,
                                     data->Uc, data->Uc, data->Uc, 0.0, 0.0);
 }
 
+static void PCPClearAcceptedStageFlags(Data *data, RBox &box)
+{
+  int i, j, k;
+  // FOFC's cumulative flux mask stays live until every rank accepts.
+#pragma acc parallel loop collapse(3) present(data, box)
+  BOX_LOOP(box, i, j, k) {
+    data->flag(i, j, k) &= ~(FLAG_PCP_FOFC | FLAG_FALLBACK |
+                            FLAG_PCP_CT_FAIL | FLAG_PCP_CT_READY);
+  }
+}
+
 #if PCP_FOFC == YES
 static int PCPRecoverStageFused(Data *data, Grid *grid, RBox &box,
                                 RunConfig &config, const Ary4D &Ubase,
@@ -886,6 +897,9 @@ uint32_t RMHD_PCP_FinishStage(Data *data, Grid *grid, RBox *box)
   int bad = PCPRecoverStage(data, grid, *box, *data->run_config, 0);
 #if PCP_PRESSURE_FIX == YES
   if (bad) {
+#if defined(STAGGERED_MHD) && CT_RMHD_CONSISTENT == YES
+    CT_AverageStaggeredFields(data, 1, box, grid, 1);
+#endif
     bad = PCPRecoverStage(data, grid, *box, *data->run_config, 1);
     //printLog("> PCP PressureFix: stage=%d rejected=%d\n", g_intStage, bad);
   }
@@ -897,6 +911,7 @@ uint32_t RMHD_PCP_FinishStage(Data *data, Grid *grid, RBox *box)
     QuitPLUTO("ERR_CONS2PRIM_FAIL", 1);
 #endif
   }
+  PCPClearAcceptedStageFlags(data, *box);
   return 0;
 }
 
@@ -908,6 +923,7 @@ uint32_t RMHD_PCP_RunStage(Data *data, timeStep *Dts, double dt,
                            Ary4D &rhs, Ary3D (&rs)[6], double initial_weight,
                            double stage_weight, RBox *box, Grid *grid)
 {
+  // 0a. Prepare retry caches and save the original stage state
   fofc_cache::Stage cache_stage;
   if (candidate_cache::enabled()) candidate_cache::prepare(grid);
   static PCPSnapshot stage;
@@ -922,6 +938,7 @@ uint32_t RMHD_PCP_RunStage(Data *data, timeStep *Dts, double dt,
   int nx = grid->ntot[0], ny = grid->ntot[1], nz = grid->ntot[2];
   const int step_retry = (data->integration_mode == FALLBACK_RECOMPUTE);
   int i, j, k;
+  // 0b. Save the RK-step base state on the first stage
   if (g_intStage == 1) {
 #pragma acc parallel loop collapse(3) present(data, Ubase, box)
     BOX_LOOP ((*box), i, j, k) {
@@ -957,8 +974,10 @@ uint32_t RMHD_PCP_RunStage(Data *data, timeStep *Dts, double dt,
       }
     }
   }
+  // 0c. Configure the bounded FOFC retry loop
   const int local_passes = PCP_STAGE_LOCAL_PASSES;
   int bad = 0;
+  // 1. Retry the stage while FOFC finds new troubled cells
   for (int pass = 0; pass < local_passes; ++pass) {
     fofc_cache::pass = pass;
     // Keep COPY on later RK stages for other flag consumers; retain the
@@ -970,18 +989,23 @@ uint32_t RMHD_PCP_RunStage(Data *data, timeStep *Dts, double dt,
 #else
     FlagBoundary(data->flag, FLAG_COPY, grid);
 #endif
+    // 1a. Exchange FOFC flags and identify ranks with retry work
     // All ranks exchange the cumulative mask before deciding whether the
     // accepted local candidate can survive this retry unchanged.
     fofc_cache::rank_idle = !fofc_cache::retry_has_work(data, grid);
     const bool fuse_rk = fofc_cache::rk_enabled();
     const Ary3Dbool &cells = fofc_cache::replay_cells;
     if (!fofc_cache::rank_idle) {
+      // 1b. Restore the stage inputs and recompute the candidate RHS
       fofc_cache::prepare_replay(data, grid, box);
       fofc_cache::local_candidate = fofc_cache::replay_enabled();
+      // Restore the stage inputs, including the staggered field, before
+      // applying the FOFC flux and EMF updates.
       if (pass > 0) stage.transfer(data, grid, 0);
       const bool pcp_flux_possible = (step_retry > 0 || pass > 0);
       UpdateStage(data, rhs, rs, grid, Dts, box, dt, pcp_flux_possible);
       const bool local = fofc_cache::local_candidate;
+      // 1c. Apply the RK combination to the conserved state
       if (!fuse_rk) {
 #pragma acc parallel loop collapse(3) present(data, rhs, box, Ubase, stage.u, cells)
         BOX_LOOP ((*box), i, j, k) {
@@ -993,6 +1017,7 @@ uint32_t RMHD_PCP_RunStage(Data *data, timeStep *Dts, double dt,
         }
       }
 #ifdef STAGGERED_MHD
+      // 1d. Update staggered fields and rebuild cell-centered magnetic fields
       for (int n = 0; n < DIMENSIONS; ++n) {
         int ex = box->iend + (n == 0);
         int ey = box->jend + (n == 1);
@@ -1021,6 +1046,7 @@ uint32_t RMHD_PCP_RunStage(Data *data, timeStep *Dts, double dt,
       CT_EMF_Boundary(data, grid);
     }
 #endif
+    // 1e. Recover primitives; accept the candidate or continue retrying
     if (fuse_rk) {
       bad = PCPRecoverStageFused(data, grid, *box, run_config, Ubase, stage.u, rhs,
                                  initial_weight, stage_weight);
@@ -1028,15 +1054,21 @@ uint32_t RMHD_PCP_RunStage(Data *data, timeStep *Dts, double dt,
       bad = PCPRecoverStage(data, grid, *box, run_config, 0);
     }
     if (!bad) {
+      PCPClearAcceptedStageFlags(data, *box);
       return 0;
     }
-    // With no new global roots, another pass repeats the same candidate.
-    if (pass > 0 && fofc_cache::newly_rejected == 0) break;
     // printLog("> PCP: stage=%d pass=%d retry=%d rejected=%d dt=%.16e\n",
     //          g_intStage, pass, step_retry, bad, dt);
+    // With no new global roots, another pass repeats the same candidate.
+    if (pass > 0 && fofc_cache::newly_rejected == 0) break;
   }
+  // 2. Apply the final pressure fix or report an unrecoverable stage
 #if PCP_PRESSURE_FIX == YES
   // Exhaust FOFC before pressure repair; a remaining failure goes to main.
+#if defined(STAGGERED_MHD) && CT_RMHD_CONSISTENT == YES
+  // Repair the preserved FV candidate, remap to CT B, then commit recovery.
+  CT_AverageStaggeredFields(data, 1, box, grid, 1);
+#endif
   bad = PCPRecoverStage(data, grid, *box, run_config, 1);
   // printLog("> PCP PressureFix: stage=%d retry=%d rejected=%d\n",
   //          g_intStage, step_retry, bad);
@@ -1048,6 +1080,7 @@ uint32_t RMHD_PCP_RunStage(Data *data, timeStep *Dts, double dt,
     QuitPLUTO("ERR_CONS2PRIM_FAIL", 1);
 #endif
   }
+  PCPClearAcceptedStageFlags(data, *box);
   return 0;
 }
 #endif // PCP_FOFC
