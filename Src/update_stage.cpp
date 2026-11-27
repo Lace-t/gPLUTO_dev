@@ -115,28 +115,26 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
   if (fofc_cache::restore()) {
     fofc_cache::transfer(data, Dts, grid, &sweep_box, IDIR, false);
   } else
-#endif
   {
+#endif
   if (data->use_flat) ReconstructFlat<IDIR> (data, grid, &sweep_box);
   else                Reconstruct<IDIR>     (data, grid, &sweep_box);
 
   // 1c. Obtain flux (hyperbolic + parabolic) at i+1/2 interfaces
 
-  #if PHYSICS == RMHD && PCP_NR == YES
-  RMHD_PCP_LimitFaces(data, grid, &sweep_box, IDIR);
-  #endif
+  // #if PHYSICS == RMHD && PCP_NR == YES
+  // RMHD_PCP_LimitFaces(data, grid, &sweep_box, IDIR);
+  // #endif
   data->fluidRiemannSolver(data, Dts, grid, &sweep_box, IDIR);
 
 #if PHYSICS == RMHD && PCP_FOFC == YES
-    if (fofc_cache::save())
-      fofc_cache::transfer(data, Dts, grid, &sweep_box, IDIR, true);
-#endif
+  if (fofc_cache::save())
+    fofc_cache::transfer(data, Dts, grid, &sweep_box, IDIR, true);
   }
-  #if PHYSICS == RMHD && PCP_FOFC == YES
   if (pcp_flux_possible) {
     PCP_LF_Solver(data, Dts, grid, &sweep_box, IDIR);
   }
-  #endif
+#endif
   #if RESISTIVITY == EXPLICIT
   ParabolicFlux_T (data, Dts, grid, &sweep_box, IDIR);
   #endif 
@@ -157,19 +155,16 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
   // 1e. Compute right hand side for x1-dir.
 
 #if PHYSICS == RMHD && PCP_FOFC == YES
-  if (rhs_fused) RightHandSideFused(data,Dts,grid,dt,box,IDIR,dUc);
-  else
+  if (rhs_fused) {
+    RightHandSideFused(data,Dts,grid,dt,box,IDIR,dUc);
+  } else {
 #endif
-  RightHandSide (data, Dts, grid, dt, box, IDIR);
+    RightHandSide (data, Dts, grid, dt, box, IDIR);
 
   #if (PHYSICS == GRMHD && GR_METRIC != CARTESIAN) 
   RightHandSideSource(data, grid, dt, box, IDIR);
   #endif
 
-#if PHYSICS == RMHD && PCP_FOFC == YES
-  if (!rhs_fused)
-#endif
-  {
   #pragma acc parallel loop collapse(4) present(data, dUc)
   #pragma omp target teams distribute parallel for collapse(4)  map(to: data[:1],dUc)
   NFLUID_LOOP(nv){
@@ -182,7 +177,9 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
 
     dUc(i,j,k,nv) = rhs(i,nv);
   }}}}
+#if PHYSICS == RMHD && PCP_FOFC == YES
   }
+#endif
   #pragma acc exit data delete(sweep_box)
   #pragma omp target exit data map(delete:sweep_box)
 
@@ -214,28 +211,26 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
   if (fofc_cache::restore()) {
     fofc_cache::transfer(data, Dts, grid, &sweep_box, JDIR, false);
   } else
-#endif
   {
+#endif
   if (data->use_flat) ReconstructFlat<JDIR> (data, grid, &sweep_box);
   else                Reconstruct<JDIR>     (data, grid, &sweep_box);
 
   // 2c. Obtain flux (hyperbolic + parabolic) at j+1/2 interfaces
 
-  #if PHYSICS == RMHD && PCP_NR == YES
-  RMHD_PCP_LimitFaces(data, grid, &sweep_box, JDIR);
-  #endif
+  // #if PHYSICS == RMHD && PCP_NR == YES
+  // RMHD_PCP_LimitFaces(data, grid, &sweep_box, JDIR);
+  // #endif
   data->fluidRiemannSolver(data, Dts, grid, &sweep_box, JDIR);
 
 #if PHYSICS == RMHD && PCP_FOFC == YES
-    if (fofc_cache::save())
-      fofc_cache::transfer(data, Dts, grid, &sweep_box, JDIR, true);
-#endif
+  if (fofc_cache::save())
+    fofc_cache::transfer(data, Dts, grid, &sweep_box, JDIR, true);
   }
-  #if PHYSICS == RMHD && PCP_FOFC == YES
   if (pcp_flux_possible) {
     PCP_LF_Solver(data, Dts, grid, &sweep_box, JDIR);
   }
-  #endif
+#endif
   #if RESISTIVITY == EXPLICIT
   ParabolicFlux_T (data, Dts, grid, &sweep_box, JDIR);
   #endif 
@@ -256,19 +251,16 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
   // 2e. Compute right hand side for x2-dir
 
 #if PHYSICS == RMHD && PCP_FOFC == YES
-  if (rhs_fused) RightHandSideFused(data,Dts,grid,dt,box,JDIR,dUc);
-  else
+  if (rhs_fused) {
+    RightHandSideFused(data,Dts,grid,dt,box,JDIR,dUc);
+  } else {
 #endif
-  RightHandSide (data, Dts, grid, dt, box, JDIR);
+    RightHandSide (data, Dts, grid, dt, box, JDIR);
 
   #if (PHYSICS == GRMHD && GR_METRIC != CARTESIAN) 
   RightHandSideSource(data, grid, dt, box, JDIR);
   #endif
   
-#if PHYSICS == RMHD && PCP_FOFC == YES
-  if (!rhs_fused)
-#endif
-  {
   #pragma acc parallel loop collapse(4) present(data, dUc)
   #pragma omp target teams distribute parallel for collapse(4) map(to: data[:1],dUc)
   NFLUID_LOOP(nv){
@@ -282,7 +274,9 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
 
     dUc(i,j,k,nv) += rhs(j,nv);
   }}}}
+#if PHYSICS == RMHD && PCP_FOFC == YES
   }
+#endif
   #pragma acc exit data delete(sweep_box)
   #pragma omp target exit data map(delete:sweep_box)
 
@@ -316,28 +310,26 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
   if (fofc_cache::restore()) {
     fofc_cache::transfer(data, Dts, grid, &sweep_box, KDIR, false);
   } else
-#endif
   {
+#endif
   if (data->use_flat) ReconstructFlat<KDIR> (data, grid, &sweep_box);
   else                Reconstruct<KDIR>     (data, grid, &sweep_box);
 
   // 3c. Obtain flux (hyperbolic + parabolic) at k+1/2 interfaces
 
-  #if PHYSICS == RMHD && PCP_NR == YES
-  RMHD_PCP_LimitFaces(data, grid, &sweep_box, KDIR);
-  #endif
+  // #if PHYSICS == RMHD && PCP_NR == YES
+  // RMHD_PCP_LimitFaces(data, grid, &sweep_box, KDIR);
+  // #endif
   data->fluidRiemannSolver(data, Dts, grid, &sweep_box, KDIR);
 
 #if PHYSICS == RMHD && PCP_FOFC == YES
-    if (fofc_cache::save())
-      fofc_cache::transfer(data, Dts, grid, &sweep_box, KDIR, true);
-#endif
+  if (fofc_cache::save())
+    fofc_cache::transfer(data, Dts, grid, &sweep_box, KDIR, true);
   }
-  #if PHYSICS == RMHD && PCP_FOFC == YES
   if (pcp_flux_possible) {
     PCP_LF_Solver(data, Dts, grid, &sweep_box, KDIR);
   }
-  #endif
+#endif
   #if RESISTIVITY == EXPLICIT
   ParabolicFlux_T (data, Dts, grid, &sweep_box, KDIR);
   #endif   
@@ -358,14 +350,11 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
   // 3e. Compute right hand side for x3-dir
 
 #if PHYSICS == RMHD && PCP_FOFC == YES
-  if (rhs_fused) RightHandSideFused(data,Dts,grid,dt,box,KDIR,dUc);
-  else
+  if (rhs_fused) {
+    RightHandSideFused(data,Dts,grid,dt,box,KDIR,dUc);
+  } else {
 #endif
-  RightHandSide (data, Dts, grid, dt, box, KDIR);
-#if PHYSICS == RMHD && PCP_FOFC == YES
-  if (!rhs_fused)
-#endif
-  {
+    RightHandSide (data, Dts, grid, dt, box, KDIR);
   #pragma acc parallel loop collapse(4) present(data, dUc)
   #pragma omp target teams distribute parallel for collapse(4) map(to: data[:1],dUc)
   NFLUID_LOOP(nv){
@@ -378,7 +367,9 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
    
     dUc(i,j,k,nv) += rhs(k,nv);
   }}}}
+#if PHYSICS == RMHD && PCP_FOFC == YES
   }
+#endif
   #pragma acc exit data delete(sweep_box)
   #pragma omp target exit data map(delete:sweep_box)
 #endif // INCLUDE_KDIR

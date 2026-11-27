@@ -44,86 +44,178 @@ ENTROPY_INLINE bool active_component(int n, int dir)
 }
 
 struct CompactPair {
- double jump[NFLX]{}, offset=0., base_scale=0.;
+  double jump[NFLX]{};
+  double offset = 0.0;
+  double base_scale = 0.0;
 };
 #pragma acc routine seq
 template<int dir>
 ENTROPY_INLINE void compact_pair(const double *vl, const double *vr,
- const double *ul, const double *ur, double bn, double pl, double pr,
- const RunConfig &rc, CompactPair &c)
+                                 const double *ul, const double *ur,
+                                 double bn, double pl, double pr,
+                                 const RunConfig &rc, CompactPair &pair)
 {
- #if DIVB_CONTROL != EIGHT_WAVES
- bn=vl[BX1+dir];
- #endif
- const double al=ul[RHO]/vl[PRS],ar=ur[RHO]/vr[PRS];
- const double betal=vl[RHO]/vl[PRS],betar=vr[RHO]/vr[PRS];
- double v2l=0.,v2r=0.,vbl=0.,vbr=0.;
- for(int j=0;j<3;++j){v2l+=vl[VX1+j]*vl[VX1+j];v2r+=vr[VX1+j]*vr[VX1+j];vbl+=vl[VX1+j]*vl[BX1+j];vbr+=vr[VX1+j]*vr[BX1+j];}
- const double rp=vr[PRS]/vl[PRS],rr=vr[RHO]/vl[RHO];
- const double lp=std::fabs(rp-1.)<.125?std::log1p((vr[PRS]-vl[PRS])/vl[PRS]):std::log(rp);
- const double lr=std::fabs(rr-1.)<.125?std::log1p((vr[RHO]-vl[RHO])/vl[RHO]):std::log(rr);
- c.jump[RHO]=betar-betal-(ar-al)-(lp-rc.gamma*lr)/(rc.gamma-1.);
- c.jump[ENG]=-(ar-al);
- const double kl=al*pl*vl[VX1+dir],kr=ar*pr*vr[VX1+dir];
- const double phil=al*vbl,phir=ar*vbr;
- c.offset=-(kr-kl)+bn*(phir-phil);
- c.base_scale=std::fabs(kl)+std::fabs(kr)+std::fabs(bn)*(std::fabs(phil)+std::fabs(phir));
- for(int j=0;j<3;++j){
-  c.jump[MX1+j]=ar*vr[VX1+j]-al*vl[VX1+j];
-  if(fluid_component(BX1+j,dir)) c.jump[BX1+j]=ar*((1.-v2r)*vr[BX1+j]+vbr*vr[VX1+j])-al*((1.-v2l)*vl[BX1+j]+vbl*vl[VX1+j]);
- }
+#if DIVB_CONTROL != EIGHT_WAVES
+  // DC and CT use the common reconstructed/staggered normal field.
+  bn = vl[BX1 + dir];
+#endif
 
+  const double a_left = ul[RHO] / vl[PRS];
+  const double a_right = ur[RHO] / vr[PRS];
+  const double beta_left = vl[RHO] / vl[PRS];
+  const double beta_right = vr[RHO] / vr[PRS];
+
+  double v2_left = 0.0;
+  double v2_right = 0.0;
+  double vb_left = 0.0;
+  double vb_right = 0.0;
+  for (int j = 0; j < 3; ++j) {
+    v2_left += vl[VX1 + j] * vl[VX1 + j];
+    v2_right += vr[VX1 + j] * vr[VX1 + j];
+    vb_left += vl[VX1 + j] * vl[BX1 + j];
+    vb_right += vr[VX1 + j] * vr[BX1 + j];
+  }
+
+  const double pressure_ratio = vr[PRS] / vl[PRS];
+  const double density_ratio = vr[RHO] / vl[RHO];
+  // log1p preserves small jumps when a ratio is close to one.
+  const double log_pressure_ratio = std::fabs(pressure_ratio - 1.0) < 0.125
+      ? std::log1p((vr[PRS] - vl[PRS]) / vl[PRS])
+      : std::log(pressure_ratio);
+  const double log_density_ratio = std::fabs(density_ratio - 1.0) < 0.125
+      ? std::log1p((vr[RHO] - vl[RHO]) / vl[RHO])
+      : std::log(density_ratio);
+
+  pair.jump[RHO] = beta_right - beta_left - (a_right - a_left)
+      - (log_pressure_ratio - rc.gamma * log_density_ratio)
+          / (rc.gamma - 1.0);
+  pair.jump[ENG] = -(a_right - a_left);
+
+  const double k_left = a_left * pl * vl[VX1 + dir];
+  const double k_right = a_right * pr * vr[VX1 + dir];
+  const double phi_left = a_left * vb_left;
+  const double phi_right = a_right * vb_right;
+  pair.offset = -(k_right - k_left) + bn * (phi_right - phi_left);
+
+  // Include absolute constituent magnitudes to scale the residual tolerance.
+  pair.base_scale = std::fabs(k_left) + std::fabs(k_right)
+      + std::fabs(bn) * (std::fabs(phi_left) + std::fabs(phi_right));
+
+  for (int j = 0; j < 3; ++j) {
+    pair.jump[MX1 + j] =
+        a_right * vr[VX1 + j] - a_left * vl[VX1 + j];
+    if (fluid_component(BX1 + j, dir)) {
+      pair.jump[BX1 + j] =
+          a_right * ((1.0 - v2_right) * vr[BX1 + j]
+                     + vb_right * vr[VX1 + j])
+          - a_left * ((1.0 - v2_left) * vl[BX1 + j]
+                      + vb_left * vl[VX1 + j]);
+    }
+  }
 }
 #pragma acc routine seq
-ENTROPY_INLINE double compact_residual(const CompactPair &c,const double *flux,double &scale){
- double r=c.offset;scale=c.base_scale;
- for(int n=0;n<NFLX;++n){const double t=c.jump[n]*flux[n];r+=t;scale+=std::fabs(t);}
- return r;
+ENTROPY_INLINE double compact_residual(const CompactPair &pair,
+                                       const double *flux, double &scale)
+{
+  double residual = pair.offset;
+  scale = pair.base_scale;
+  for (int n = 0; n < NFLX; ++n) {
+    const double term = pair.jump[n] * flux[n];
+    residual += term;
+    scale += std::fabs(term);
+  }
+  return residual;
 }
 
 
 #pragma acc routine seq
 template<int dir>
-ENTROPY_INLINE bool apply_flux(const double *vl,const double *vr,
- const double *ul,const double *ur,const double *fl,const double *fr,
- double sl,double sr,double bn,double *flux,const RunConfig &rc,double pl,double pr)
+ENTROPY_INLINE bool apply_flux(const double *vl, const double *vr,
+                               const double *ul, const double *ur,
+                               const double *fl, const double *fr,
+                               double sl, double sr, double bn, double *flux,
+                               const RunConfig &rc, double pl, double pr)
 {
- // DC/CT require a common normal field; incompatible input has no fluid entropy pair.
- #if DIVB_CONTROL != EIGHT_WAVES
- if(vl[BX1+dir]!=vr[BX1+dir])return false;
- #if DIVB_CONTROL == DIV_CLEANING
- if(vl[PSI_GLM]!=vr[PSI_GLM])return false;
- #endif
- #endif
- CompactPair c;
- compact_pair<dir>(vl,vr,ul,ur,bn,pl,pr,rc,c);
- double scale;const double r=compact_residual(c,flux,scale);
- constexpr double eps=512.*2.220446049250313080847263336181640625e-16;
- // The same compact residual is used throughout, including near cancellation.
- if(!std::isfinite(r) || !(r>eps*scale+1.e-25))return false;
- const double bl=MIN(sl,0.),br=MAX(sr,0.),inv=1./(br-bl);
- double hll[NFLX];
- for(int n=0;n<NFLX;++n)hll[n]=fluid_component(n,dir)?
-  (bl*br*(ur[n]-ul[n])+br*fl[n]-bl*fr[n])*inv:flux[n];
- double hs;const double rh=compact_residual(c,hll,hs);
- const double tol=eps*(scale+hs-c.base_scale)+1.e-25;
- if(!std::isfinite(rh) || !(r>tol && rh < -tol))return false;
- for(int n=0;n<NFLX;++n)flux[n]=hll[n];
- return true;
+#if DIVB_CONTROL != EIGHT_WAVES
+  // DC/CT fluid entropy checks require a shared normal field.
+  if (vl[BX1 + dir] != vr[BX1 + dir]) return false;
+#if DIVB_CONTROL == DIV_CLEANING
+  if (vl[PSI_GLM] != vr[PSI_GLM]) return false;
+#endif
+#endif
+
+  CompactPair pair;
+  compact_pair<dir>(vl, vr, ul, ur, bn, pl, pr, rc, pair);
+
+  double scale;
+  const double residual = compact_residual(pair, flux, scale);
+  constexpr double eps = 512.0 * 2.220446049250313080847263336181640625e-16;
+
+  // Leave the candidate untouched unless its violation exceeds roundoff.
+  if (!std::isfinite(residual) || !(residual > eps * scale + 1.e-25)) {
+    return false;
+  }
+
+  const double wave_left = MIN(sl, 0.0);
+  const double wave_right = MAX(sr, 0.0);
+  const double inverse_wave_span = 1.0 / (wave_right - wave_left);
+  double hll[NFLX];
+  for (int n = 0; n < NFLX; ++n) {
+    hll[n] = fluid_component(n, dir)
+        ? (wave_left * wave_right * (ur[n] - ul[n])
+           + wave_right * fl[n] - wave_left * fr[n]) * inverse_wave_span
+        : flux[n];
+  }
+
+  double hll_scale;
+  const double hll_residual = compact_residual(pair, hll, hll_scale);
+  const double tolerance =
+      eps * (scale + hll_scale - pair.base_scale) + 1.e-25;
+
+  // Switch only when HLL is independently certified to satisfy the bound.
+  if (!std::isfinite(hll_residual)
+      || !(residual > tolerance && hll_residual < -tolerance)) {
+    return false;
+  }
+
+  for (int n = 0; n < NFLX; ++n) {
+    flux[n] = hll[n];
+  }
+  return true;
 }
-ENTROPY_INLINE double total_pressure(const double *v) {
- double b2=0.,v2=0.,vb=0.;for(int j=0;j<3;++j){b2+=v[BX1+j]*v[BX1+j];v2+=v[VX1+j]*v[VX1+j];vb+=v[BX1+j]*v[VX1+j];}
- return v[PRS]+.5*(b2*(1.-v2)+vb*vb);
+
+ENTROPY_INLINE double total_pressure(const double *v)
+{
+  double b2 = 0.0;
+  double v2 = 0.0;
+  double vb = 0.0;
+  for (int j = 0; j < 3; ++j) {
+    b2 += v[BX1 + j] * v[BX1 + j];
+    v2 += v[VX1 + j] * v[VX1 + j];
+    vb += v[BX1 + j] * v[VX1 + j];
+  }
+  return v[PRS] + 0.5 * (b2 * (1.0 - v2) + vb * vb);
 }
+
 #pragma acc routine seq
-ENTROPY_INLINE bool apply_flux(const double *vl,const double *vr,
- const double *ul,const double *ur,const double *fl,const double *fr,
- double sl,double sr,double bn,double *flux,int dir,const RunConfig &rc)
+ENTROPY_INLINE bool apply_flux(const double *vl, const double *vr,
+                               const double *ul, const double *ur,
+                               const double *fl, const double *fr,
+                               double sl, double sr, double bn, double *flux,
+                               int dir, const RunConfig &rc)
 {
- const double pl=total_pressure(vl),pr=total_pressure(vr);
- if(dir==0)return apply_flux<0>(vl,vr,ul,ur,fl,fr,sl,sr,bn,flux,rc,pl,pr);
- if(dir==1)return apply_flux<1>(vl,vr,ul,ur,fl,fr,sl,sr,bn,flux,rc,pl,pr);
- return apply_flux<2>(vl,vr,ul,ur,fl,fr,sl,sr,bn,flux,rc,pl,pr);
+  const double pressure_left = total_pressure(vl);
+  const double pressure_right = total_pressure(vr);
+  if (dir == 0) {
+    return apply_flux<0>(vl, vr, ul, ur, fl, fr, sl, sr, bn, flux, rc,
+                        pressure_left, pressure_right);
+  }
+  if (dir == 1) {
+    return apply_flux<1>(vl, vr, ul, ur, fl, fr, sl, sr, bn, flux, rc,
+                        pressure_left, pressure_right);
+  }
+  return apply_flux<2>(vl, vr, ul, ur, fl, fr, sl, sr, bn, flux, rc,
+                       pressure_left, pressure_right);
 }
 } // namespace EntropyGuard
 #pragma omp end declare target
