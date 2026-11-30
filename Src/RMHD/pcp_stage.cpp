@@ -98,22 +98,22 @@ void stats_end(Data *data, Grid *grid, int accepted)
 #endif
   // Keep the reference CSV's six-column schema. Coverage is corrected_cells
   // divided by the global number of physical cells (23,232,000 in kink).
-  if(g_rank==0){
-    static FILE *fp=nullptr;
-    if(!fp){
-      fp=fopen("fofc_cells.csv","a");
-      if(!fp)QuitPLUTO("Cannot open fofc_cells.csv",1);
-      fseek(fp,0,SEEK_END);
-      if(ftell(fp)==0)fprintf(fp,"step,time,corrected_cells,trigger_cells,cell_pass_events,accepted\n");
-    }
-    fprintf(fp,"%ld,%.16e,%lld,%lld,%lld,%d\n",(long)g_stepNumber,
-            data->run_config->time,counts[0],counts[1],counts[2],accepted);
-    fflush(fp);
-    const long long total=(long long)grid->nint_glob[0]*grid->nint_glob[1]*grid->nint_glob[2];
-    printLog("> FOFC cells: step=%ld corrected=%lld triggers=%lld events=%lld accepted=%d coverage=%.9g total_cells=%lld\n",
-             (long)g_stepNumber,counts[0],counts[1],counts[2],accepted,
-             total?double(counts[0])/double(total):0.0,total);
-  }
+  // if(g_rank==0){
+  //   static FILE *fp=nullptr;
+  //   if(!fp){
+  //     fp=fopen("fofc_cells.csv","a");
+  //     if(!fp)QuitPLUTO("Cannot open fofc_cells.csv",1);
+  //     fseek(fp,0,SEEK_END);
+  //     if(ftell(fp)==0)fprintf(fp,"step,time,corrected_cells,trigger_cells,cell_pass_events,accepted\n");
+  //   }
+  //   fprintf(fp,"%ld,%.16e,%lld,%lld,%lld,%d\n",(long)g_stepNumber,
+  //           data->run_config->time,counts[0],counts[1],counts[2],accepted);
+  //   fflush(fp);
+  //   const long long total=(long long)grid->nint_glob[0]*grid->nint_glob[1]*grid->nint_glob[2];
+  //   printLog("> FOFC cells: step=%ld corrected=%lld triggers=%lld events=%lld accepted=%d coverage=%.9g total_cells=%lld\n",
+  //            (long)g_stepNumber,counts[0],counts[1],counts[2],accepted,
+  //            total?double(counts[0])/double(total):0.0,total);
+  // }
 }
 #endif
 
@@ -1136,13 +1136,13 @@ uint32_t RMHD_PCP_RunStage(Data *data, timeStep *Dts, double dt,
     } else {
       bad = PCPRecoverStage(data, grid, *box, run_config, 0);
     }
-    if (pass > 0 || bad) {
-      printLog("> FOFC: rank=%d step=%ld stage=%d pass=%d retry=%d "
-               "idle=%d rejected_local=%d rejected_global=%d new_global=%d dt=%.16e\n",
-               g_rank, (long)g_stepNumber, g_intStage, pass, step_retry,
-               (int)fofc_cache::rank_idle, fofc_cache::local_rejected, bad,
-               fofc_cache::newly_rejected, dt);
-    }
+    // if (pass > 0 || bad) {
+    //   printLog("> FOFC: rank=%d step=%ld stage=%d pass=%d retry=%d "
+    //            "idle=%d rejected_local=%d rejected_global=%d new_global=%d dt=%.16e\n",
+    //            g_rank, (long)g_stepNumber, g_intStage, pass, step_retry,
+    //            (int)fofc_cache::rank_idle, fofc_cache::local_rejected, bad,
+    //            fofc_cache::newly_rejected, dt);
+    // }
     if (!bad) {
       PCPClearAcceptedStageFlags(data, *box);
       return 0;
