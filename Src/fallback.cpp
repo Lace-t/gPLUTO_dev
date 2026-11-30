@@ -89,6 +89,66 @@
 #endif
 
 #if FALLBACK_MODE == FALLBACK_RECOMPUTE
+
+#ifdef FALLBACK_CELL_STATS
+void FailsafeCellStats(long,double,double,long long,long long,int,int,int);
+void FailsafeDegradedStats(long,double,double,long long,long long,long long,long long,int);
+namespace {
+static Ary3Duint32_t stats_roots, stats_actions;
+static long long stats_detections;
+static int stats_recomputations;
+static void FallbackStatsSample(Data *data, const RBox *box, bool roots)
+{
+  long long events=0;
+#pragma acc parallel loop collapse(3) present(data,box,stats_roots,stats_actions) reduction(+:events)
+  for(int k=box->kbeg;k<=box->kend;++k)
+  for(int j=box->jbeg;j<=box->jend;++j)
+  for(int i=box->ibeg;i<=box->iend;++i){
+    const uint32_t flags=data->flag(i,j,k);
+    if(roots){
+      if(flags&FLAG_FALLBACK){stats_roots(i,j,k)=1;++events;}
+    }else{
+      stats_actions(i,j,k)|=flags&(FLAG_HLL|FLAG_FLAT|FLAG_MINMOD);
+    }
+  }
+  if(roots)stats_detections+=events;
+}
+static void FallbackStatsWrite(Grid *grid,const RBox *box,double time,double dt,int halvings,int accepted)
+{
+  long long roots=0,cells=0,flat=0,minmod=0,hll=0;
+#pragma acc parallel loop collapse(3) present(box,stats_roots,stats_actions) reduction(+:roots,cells,flat,minmod,hll)
+  for(int k=box->kbeg;k<=box->kend;++k)
+  for(int j=box->jbeg;j<=box->jend;++j)
+  for(int i=box->ibeg;i<=box->iend;++i){
+    const uint32_t flags=stats_actions(i,j,k);
+    roots+=stats_roots(i,j,k)!=0;cells+=flags!=0;
+    flat+=(flags&FLAG_FLAT)!=0;minmod+=(flags&FLAG_MINMOD)!=0;hll+=(flags&FLAG_HLL)!=0;
+  }
+  long long counts[6]={roots,stats_detections,cells,flat,minmod,hll};
+#ifdef PARALLEL
+  MPI_Allreduce(MPI_IN_PLACE,counts,6,MPI_LONG_LONG_INT,MPI_SUM,MPI_COMM_WORLD);
+#endif
+  FailsafeCellStats(g_stepNumber,time,dt,counts[0],counts[1],stats_recomputations,halvings,accepted);
+  FailsafeDegradedStats(g_stepNumber,time,dt,counts[2],counts[3],counts[4],counts[5],accepted);
+  if(g_rank==0){
+    static FILE *fp=nullptr;
+    if(!fp){
+      fp=fopen("failsafe_coverage.csv","a");
+      if(!fp)QuitPLUTO("Cannot open failsafe_coverage.csv",1);
+      fseek(fp,0,SEEK_END);
+      if(ftell(fp)==0)fprintf(fp,"step,time,dt,total_cells,unique_root_cells,degraded_cells,coverage,root_coverage,accepted\n");
+    }
+    const long long total=(long long)grid->nint_glob[0]*grid->nint_glob[1]*grid->nint_glob[2];
+    const double coverage=total?double(counts[2])/total:0.;
+    fprintf(fp,"%ld,%.16e,%.16e,%lld,%lld,%lld,%.16e,%.16e,%d\n",
+      (long)g_stepNumber,time,dt,total,counts[0],counts[2],coverage,total?double(counts[0])/total:0.,accepted);
+    fflush(fp);
+    printLog("> Failsafe coverage: step=%ld roots=%lld degraded=%lld total=%lld coverage=%.9g accepted=%d\n",
+      (long)g_stepNumber,counts[0],counts[2],total,coverage,accepted);
+  }
+}
+}
+#endif
 // Both the initial attempt and every recomputation use the same source/RK
 // sequence. All ranks must agree before entering another attempt.
 static uint32_t FallbackAdvance(Data *data, Grid *grid, timeStep *Dts)
@@ -309,6 +369,17 @@ void Fallback(Data *data, Grid *grid, timeStep *Dts)
     policy(i,j,k) = data->flag(i,j,k);
   }
 
+#ifdef FALLBACK_CELL_STATS
+  if(!stats_roots.isAllocated()){
+    stats_roots.create(nx1_tot,nx2_tot,nx3_tot);
+    stats_actions.create(nx1_tot,nx2_tot,nx3_tot);
+#pragma acc enter data copyin(stats_roots,stats_actions)
+  }
+  stats_detections=0;stats_recomputations=0;
+#pragma acc parallel loop collapse(3) present(stats_roots,stats_actions,box_tot)
+  BOX_LOOP(box_tot,i,j,k){stats_roots(i,j,k)=0;stats_actions(i,j,k)=0;}
+  FallbackStatsSample(data,&box,false);
+#endif
   err = FallbackAdvance(data, grid, Dts); 
 
   // ------------------------------------------------------
@@ -343,6 +414,9 @@ void Fallback(Data *data, Grid *grid, timeStep *Dts)
     progress = (counts[1] != 0);
     #endif
 
+#ifdef FALLBACK_CELL_STATS
+    FallbackStatsSample(data,&box,true);
+#endif
     if (!err && zone_count == 0) {
       break;
     }
@@ -351,6 +425,9 @@ void Fallback(Data *data, Grid *grid, timeStep *Dts)
     // passes at that dt are useful only if newly failed roots add a region.
     if (local_pass > 0 && (!progress || local_pass >= FALLBACK_LOCAL_PASSES)) {
       if (retry >= FALLBACK_MAX_RETRIES) {
+#ifdef FALLBACK_CELL_STATS
+        FallbackStatsWrite(grid,&box,t0,accepted_dt,retry,0);
+#endif
         FallbackRestore(data, grid, Uc0, Vc0, Vs0);
         Dts->time = t0;
         data->run_config->time = t0;
@@ -428,6 +505,10 @@ void Fallback(Data *data, Grid *grid, timeStep *Dts)
     MPI_Allreduce(MPI_IN_PLACE, &zone_count_buf, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
     #endif
 
+#ifdef FALLBACK_CELL_STATS
+    FallbackStatsSample(data,&box,false);
+    ++stats_recomputations;
+#endif
     FallbackRestore(data, grid, Uc0, Vc0, Vs0);
     Dts->time = t0;
     Dts->invDt_hyp = inv_hyp0;
@@ -452,6 +533,10 @@ void Fallback(Data *data, Grid *grid, timeStep *Dts)
       #pragma acc update device(data->run_config->time)
     }
   }
+
+#ifdef FALLBACK_CELL_STATS
+  FallbackStatsWrite(grid,&box,t0,accepted_dt,retry,1);
+#endif
 
   // main advances the clock by the interval actually accepted.
   Dts->time = t0;

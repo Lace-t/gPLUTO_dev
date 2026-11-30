@@ -924,6 +924,10 @@ inline void OrthoToCons (Ary2D &flux, const int i, Metric &metric)
 ////////////////////////////////////////////////////////////////////////
 #if PCP_FOFC == YES
 namespace fofc_cache {
+#ifdef FOFC_CELL_STATS
+void stats_begin(Data *data, Grid *grid);
+void stats_end(Data *data, Grid *grid, int accepted);
+#endif
 extern bool active;
 extern int pass;
 extern Ary4D *rhs_target;

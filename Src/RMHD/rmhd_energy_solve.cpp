@@ -157,7 +157,8 @@ uint32_t RMHD_EnergySolve (double *u, double *v, RunConfig &run_config)
 
     dp  = dp_dchi*dchi_dW + dp_drho*drho_dW;
     #if RMHD_REDUCED_ENERGY == YES
-    fW  = Wp + 0.5*(B2 + (B2*m2 - S2)*Y2) - (E + p);   // Eq. (A25) 
+    // Subtract the static magnetic energy before adding the fluid-scale terms.
+    fW  = (0.5*B2 - E) + (Wp - p) + 0.5*(B2*m2 - S2)*Y2;   // Eq. (A25)
     dfW = 1.0 - dp - (B2*m2 - S2)*Y2*Y1;               // Eq. (A8)  
     dW  = fW/dfW;
     Wp -= dW;

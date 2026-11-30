@@ -65,6 +65,10 @@
 #include "gpluto.hpp"
 #include "reconstruction_geometry.hpp"
 
+#if RECONSTRUCT_4VEL && CHAR_LIMITING == YES
+#error "PPM four-velocity reconstruction requires CHAR_LIMITING=NO"
+#endif
+
 // Explicit template instantiations
 template void Reconstruct<IDIR> (Data *, Grid *, RBox *);
 template void Reconstruct<JDIR> (Data *, Grid *, RBox *);
@@ -103,6 +107,21 @@ void Reconstruct (Data *data, Grid *grid, RBox *box)
 
   #if (INTERNAL_BOUNDARY == YES) && (INTERNAL_BOUNDARY_REFLECT == YES)
   InternalBoundaryReflect<dir>(data, grid, box);
+  #endif
+
+  // 1b. Transform to four-velocity if required.
+
+  #if RECONSTRUCT_4VEL
+  #pragma omp target teams distribute parallel for collapse(2)
+  #pragma acc parallel loop collapse(2) present(data)
+  for (k = kbeg; k <= kend; k++){
+  for (j = jbeg; j <= jend; j++){
+    long int offset1 = NVAR*ni*(j + nj*k);
+    Ary2D v(&data->sweep->vC[offset1],ni,NVAR);
+
+    #pragma acc loop vector
+    for (i = 0; i < ni; i++) ConvertTo4vel(v, i);
+  }}
   #endif
 
   // ------------------------------------------------------
@@ -208,6 +227,11 @@ void Reconstruct (Data *data, Grid *grid, RBox *box)
     RadFluxLimFlatten (v, vL, vR, i);
     #endif
 
+    #if RECONSTRUCT_4VEL
+    ConvertTo3vel(vL, i+1);
+    ConvertTo3vel(vR, i);
+    #endif
+
     // 3b. Assign face-centered magnetic field
 
     // #if DIVB_CONTROL == CONSTRAINED_TRANSPORT
@@ -222,6 +246,23 @@ void Reconstruct (Data *data, Grid *grid, RBox *box)
               vR(i,EXn)   = En(i);)
     #endif
   }}}
+
+  // ------------------------------------------------------
+  // 4. Transform back to three-velocity
+  // ------------------------------------------------------ */
+
+  #if RECONSTRUCT_4VEL
+  #pragma omp target teams distribute parallel for collapse(2)
+  #pragma acc parallel loop collapse(2) present(data)
+  for (k = kbeg; k <= kend; k++){
+  for (j = jbeg; j <= jend; j++){
+    long int offset1 = NVAR*ni*(j + nj*k);
+    Ary2D v(&data->sweep->vC[offset1],ni,NVAR);
+
+    #pragma acc loop vector
+    for (i = 0; i < ni; i++) ConvertTo3vel(v, i);
+  }}
+  #endif
 
   mynvtxstop_();
 }

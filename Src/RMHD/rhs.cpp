@@ -251,14 +251,15 @@ static void RightHandSideImpl(Data *data, timeStep *Dts, const Grid *const grid,
     // ----------------------------------------------------
 
 #if PCP_FOFC == YES && !defined(_OPENMP)
-    // Empty rows launch no numerical work. Holes in a row are also skipped:
-    // every replayed cell must receive ALL directions, in the original order.
+    // Keep vector bounds independent of the sparse row: NVHPC 25.1 cannot
+    // offload the fused specialization with row-dependent bounds (ACCPLOOP).
+    // Range and cell guards preserve the CPU/GPU replay footprint and order.
     #pragma acc parallel loop gang collapse(2) present(data, run_config, grid, target, rows, cells)
     for (k = kbeg; k <= kend; k++){
     for (j = jbeg; j <= jend; j++){
     #pragma acc loop vector
-    for (i = sparse ? rows(j,k,0) : ibeg;
-         i <= (sparse ? rows(j,k,1) : iend); ++i) {
+    for (i = ibeg; i <= iend; ++i) {
+      if (sparse && (i < rows(j,k,0) || i > rows(j,k,1))) continue;
       if (sparse && !cells(i,j,k)) continue;
 #else
     #pragma omp target teams distribute parallel for collapse(3) 
@@ -501,14 +502,15 @@ static void RightHandSideImpl(Data *data, timeStep *Dts, const Grid *const grid,
     // ----------------------------------------------------
 
 #if PCP_FOFC == YES && !defined(_OPENMP)
-    // Empty rows launch no numerical work. Holes in a row are also skipped:
-    // every replayed cell must receive ALL directions, in the original order.
+    // Keep vector bounds independent of the sparse row: NVHPC 25.1 cannot
+    // offload the fused specialization with row-dependent bounds (ACCPLOOP).
+    // Range and cell guards preserve the CPU/GPU replay footprint and order.
     #pragma acc parallel loop gang collapse(2) present(data, run_config, grid, target, rows, cells)
     for (k = kbeg; k <= kend; k++){
     for (i = ibeg; i <= iend; i++){
     #pragma acc loop vector
-    for (j = sparse ? rows(i,k,2) : jbeg;
-         j <= (sparse ? rows(i,k,3) : jend); ++j) {
+    for (j = jbeg; j <= jend; ++j) {
+      if (sparse && (j < rows(i,k,2) || j > rows(i,k,3))) continue;
       if (sparse && !cells(i,j,k)) continue;
 #else
     #pragma omp target teams distribute parallel for collapse(3)
@@ -697,14 +699,15 @@ static void RightHandSideImpl(Data *data, timeStep *Dts, const Grid *const grid,
     // ----------------------------------------------------
 
 #if PCP_FOFC == YES && !defined(_OPENMP)
-    // Empty rows launch no numerical work. Holes in a row are also skipped:
-    // every replayed cell must receive ALL directions, in the original order.
+    // Keep vector bounds independent of the sparse row: NVHPC 25.1 cannot
+    // offload the fused specialization with row-dependent bounds (ACCPLOOP).
+    // Range and cell guards preserve the CPU/GPU replay footprint and order.
     #pragma acc parallel loop gang collapse(2) present(data, run_config, grid, target, rows, cells)
     for (j = jbeg; j <= jend; j++){
     for (i = ibeg; i <= iend; i++){
     #pragma acc loop vector
-    for (k = sparse ? rows(i,j,4) : kbeg;
-         k <= (sparse ? rows(i,j,5) : kend); ++k) {
+    for (k = kbeg; k <= kend; ++k) {
+      if (sparse && (k < rows(i,j,4) || k > rows(i,j,5))) continue;
       if (sparse && !cells(i,j,k)) continue;
 #else
     #pragma omp target teams distribute parallel for collapse(3)

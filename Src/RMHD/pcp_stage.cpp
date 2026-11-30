@@ -42,6 +42,81 @@ Stage::~Stage()
   stage_running = false;
 }
 
+
+#ifdef FOFC_CELL_STATS
+// Per-step unions: bit 0 marks physical cells adjoining replaced LF faces;
+// bit 1 marks owned roots used by an executed FOFC pass. Halo roots affect
+// coverage but are not counted twice as triggers across MPI ranks.
+static Ary3DInt stats_union;
+static long long stats_events = 0;
+void stats_begin(Data *data, Grid *grid)
+{
+  if (!stats_union.isAllocated()) {
+    stats_union.create(grid->ntot[0], grid->ntot[1], grid->ntot[2]);
+#pragma acc enter data copyin(stats_union)
+  }
+  stats_events = 0;
+  const int nx=grid->ntot[0], ny=grid->ntot[1], nz=grid->ntot[2];
+#pragma acc parallel loop collapse(3) present(stats_union)
+  for(int k=0;k<nz;++k)for(int j=0;j<ny;++j)for(int i=0;i<nx;++i)
+    stats_union(i,j,k)=0;
+}
+static void stats_mark(Data *data, Grid *grid, const RBox *box)
+{
+  long long events=0;
+#pragma acc parallel loop collapse(3) present(data,box,stats_union) reduction(+:events)
+  for(int k=box->kbeg;k<=box->kend;++k)
+  for(int j=box->jbeg;j<=box->jend;++j)
+  for(int i=box->ibeg;i<=box->iend;++i){
+    uint32_t root=data->flag(i,j,k)&FLAG_PCP_FOFC;
+    uint32_t mask=root;
+#if INCLUDE_IDIR
+    mask|=(data->flag(i-1,j,k)|data->flag(i+1,j,k))&FLAG_PCP_FOFC;
+#endif
+#if INCLUDE_JDIR
+    mask|=(data->flag(i,j-1,k)|data->flag(i,j+1,k))&FLAG_PCP_FOFC;
+#endif
+#if INCLUDE_KDIR
+    mask|=(data->flag(i,j,k-1)|data->flag(i,j,k+1))&FLAG_PCP_FOFC;
+#endif
+    if(mask){stats_union(i,j,k)|=1;++events;}
+    if(root)stats_union(i,j,k)|=2;
+  }
+  stats_events+=events;
+}
+void stats_end(Data *data, Grid *grid, int accepted)
+{
+  long long cells=0,seeds=0;
+  const int nx=grid->ntot[0], ny=grid->ntot[1], nz=grid->ntot[2];
+#pragma acc parallel loop collapse(3) present(stats_union) reduction(+:cells,seeds)
+  for(int k=0;k<nz;++k)for(int j=0;j<ny;++j)for(int i=0;i<nx;++i){
+    int bits=stats_union(i,j,k);cells+=(bits&1)!=0;seeds+=(bits&2)!=0;
+  }
+  long long counts[3]={cells,seeds,stats_events};
+#ifdef PARALLEL
+  MPI_Allreduce(MPI_IN_PLACE,counts,3,MPI_LONG_LONG_INT,MPI_SUM,MPI_COMM_WORLD);
+#endif
+  // Keep the reference CSV's six-column schema. Coverage is corrected_cells
+  // divided by the global number of physical cells (23,232,000 in kink).
+  if(g_rank==0){
+    static FILE *fp=nullptr;
+    if(!fp){
+      fp=fopen("fofc_cells.csv","a");
+      if(!fp)QuitPLUTO("Cannot open fofc_cells.csv",1);
+      fseek(fp,0,SEEK_END);
+      if(ftell(fp)==0)fprintf(fp,"step,time,corrected_cells,trigger_cells,cell_pass_events,accepted\n");
+    }
+    fprintf(fp,"%ld,%.16e,%lld,%lld,%lld,%d\n",(long)g_stepNumber,
+            data->run_config->time,counts[0],counts[1],counts[2],accepted);
+    fflush(fp);
+    const long long total=(long long)grid->nint_glob[0]*grid->nint_glob[1]*grid->nint_glob[2];
+    printLog("> FOFC cells: step=%ld corrected=%lld triggers=%lld events=%lld accepted=%d coverage=%.9g total_cells=%lld\n",
+             (long)g_stepNumber,counts[0],counts[1],counts[2],accepted,
+             total?double(counts[0])/double(total):0.0,total);
+  }
+}
+#endif
+
 bool retry_has_work(Data *data, const Grid *grid)
 {
   if (pass == 0 || local_rejected) return true;
@@ -159,7 +234,9 @@ void prepare_replay(Data *data, const Grid *grid, const RBox *box)
           const int i = dir == IDIR ? q : a;
           const int j = dir == IDIR ? a : (dir == JDIR ? q : b);
           const int k = dir == KDIR ? q : b;
-          if (replay_cells(i, j, k)) { lo = MIN(lo, q); hi = q; }
+          // Use extrema for both bounds; hi = q is misclassified as a
+          // live-out induction variable by NVHPC 25.1.
+          if (replay_cells(i, j, k)) { lo = MIN(lo, q); hi = MAX(hi, q); }
         }
         replay_rows(a, b, 2*dir) = lo;
         replay_rows(a, b, 2*dir+1) = hi;
@@ -976,10 +1053,13 @@ uint32_t RMHD_PCP_RunStage(Data *data, timeStep *Dts, double dt,
   }
   // 0c. Configure the bounded FOFC retry loop
   const int local_passes = PCP_STAGE_LOCAL_PASSES;
+  int passes_attempted = 0;
+  bool stalled = false;
   int bad = 0;
   // 1. Retry the stage while FOFC finds new troubled cells
   for (int pass = 0; pass < local_passes; ++pass) {
     fofc_cache::pass = pass;
+    passes_attempted = pass + 1;
     // Keep COPY on later RK stages for other flag consumers; retain the
     // established first-stage optimization after the initial FlagShock.
 #if SHOCK_FLATTENING == MULTID && ENTROPY_SWITCH == NO
@@ -1003,6 +1083,9 @@ uint32_t RMHD_PCP_RunStage(Data *data, timeStep *Dts, double dt,
       // applying the FOFC flux and EMF updates.
       if (pass > 0) stage.transfer(data, grid, 0);
       const bool pcp_flux_possible = (step_retry > 0 || pass > 0);
+#ifdef FOFC_CELL_STATS
+      if (pcp_flux_possible) fofc_cache::stats_mark(data, grid, box);
+#endif
       UpdateStage(data, rhs, rs, grid, Dts, box, dt, pcp_flux_possible);
       const bool local = fofc_cache::local_candidate;
       // 1c. Apply the RK combination to the conserved state
@@ -1053,14 +1136,22 @@ uint32_t RMHD_PCP_RunStage(Data *data, timeStep *Dts, double dt,
     } else {
       bad = PCPRecoverStage(data, grid, *box, run_config, 0);
     }
+    if (pass > 0 || bad) {
+      printLog("> FOFC: rank=%d step=%ld stage=%d pass=%d retry=%d "
+               "idle=%d rejected_local=%d rejected_global=%d new_global=%d dt=%.16e\n",
+               g_rank, (long)g_stepNumber, g_intStage, pass, step_retry,
+               (int)fofc_cache::rank_idle, fofc_cache::local_rejected, bad,
+               fofc_cache::newly_rejected, dt);
+    }
     if (!bad) {
       PCPClearAcceptedStageFlags(data, *box);
       return 0;
     }
-    // printLog("> PCP: stage=%d pass=%d retry=%d rejected=%d dt=%.16e\n",
-    //          g_intStage, pass, step_retry, bad, dt);
     // With no new global roots, another pass repeats the same candidate.
-    if (pass > 0 && fofc_cache::newly_rejected == 0) break;
+    if (pass > 0 && fofc_cache::newly_rejected == 0) {
+      stalled = true;
+      break;
+    }
   }
   // 2. Apply the final pressure fix or report an unrecoverable stage
 #if PCP_PRESSURE_FIX == YES
@@ -1077,7 +1168,21 @@ uint32_t RMHD_PCP_RunStage(Data *data, timeStep *Dts, double dt,
 #if FALLBACK_MODE == FALLBACK_RECOMPUTE
     return ERR_CONS2PRIM_FAIL;
 #else
-    QuitPLUTO("ERR_CONS2PRIM_FAIL", 1);
+    // Always explain terminal FOFC failures, even with WARNING_MESSAGES=0.
+    // QuitPLUTO flushes the rank log before MPI_Abort; no extra collective.
+    printLog("! [FOFC_FATAL] rank=%d step=%ld stage=%d retry=%d "
+             "t=%.17e dt=%.17e attempts=%d/%d stop=%s "
+             "rejected_global=%d pressure_fix=%s whole_step_fallback=disabled\n",
+             g_rank, (long)g_stepNumber, g_intStage, step_retry,
+             run_config.time, dt, passes_attempted, local_passes,
+             stalled ? "no_new_roots" : "pass_limit", bad,
+#if PCP_PRESSURE_FIX == YES
+             "failed"
+#else
+             "disabled"
+#endif
+    );
+    QuitPLUTO("ERR_CONS2PRIM_FAIL: FOFC failed; no whole-step fallback", 1);
 #endif
   }
   PCPClearAcceptedStageFlags(data, *box);

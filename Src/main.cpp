@@ -441,6 +441,10 @@ MPI_Init(&argc, &argv);
     FARGO_AverageVelocity(&data, &grid);
     #endif
 
+#if PHYSICS == RMHD && PCP_FOFC == YES && defined(FOFC_CELL_STATS)
+    fofc_cache::stats_begin(&data, &grid);
+#endif
+
     #if FALLBACK_MODE != FALLBACK_RECOMPUTE
     SplitSource (&data, 0.5*(Dts.dt), &Dts, &grid);
     AdvanceStep (&data, &grid, &Dts);
@@ -448,6 +452,10 @@ MPI_Init(&argc, &argv);
     #else
     Fallback(&data, &grid, &Dts);
     #endif
+
+#if PHYSICS == RMHD && PCP_FOFC == YES && defined(FOFC_CELL_STATS)
+    fofc_cache::stats_end(&data, &grid, 1);
+#endif
 
     if (cmd_line.jet != -1) UnsetJetDomain (cmd_line.jet, &grid);
 
