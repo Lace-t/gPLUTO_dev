@@ -26,6 +26,9 @@ RiemannSolver *SetSolver (const char *solver)
   else if (!strcmp(solver, "hlld"))      return (&HLLD_Solver_T);
   else if (!strcmp(solver, "hllc"))      return (&HLLC_Solver_T);
   else if (!strcmp(solver, "hll"))       return (&HLL_Solver_T);
+  #if PHYSICS == RMHD && EOS == IDEAL
+  else if (!strcmp(solver, "hllem"))     return (&HLLEM_Solver_T);
+  #endif
 
   string msg = string("! SetSolver(): solver '") + solver + "' not available";
   QuitPLUTO(msg, 1);

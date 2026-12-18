@@ -1,181 +1,74 @@
 ////////////////////////////////////////////////////////////////////////
 /*!
   \file
-  \brief Inversion scheme for RMHD using a pressure fix.
+  \brief Fixed-pressure RMHD inversion using the inverse Lorentz factor.
 
-  Fix p to a small value, solve for the square of velocity by using
-  secant or bisection algorithm applied to Eq (A3).
-  This step involved re-computing W at each step of the iteration.
-  Once the root has been found, we recompute total energy E.
-  Return 0 if succesful, ERR_PRESSURE_FIX otherwise.
-
-  \author A. Mignone (andrea.mignone@unito.it)
-          C. Zanni
-
-  \date   Feb 09, 2025
+  Adapted from the gPLUTO RMHD pressure fix by A. Mignone and C. Zanni.
+  Holding D, momentum and B fixed, solve for inverse Lorentz factor to
+  avoid loss of energy accuracy when the velocity approaches light speed.
 */
 ////////////////////////////////////////////////////////////////////////
 #include "gpluto.hpp"
+#include <cmath>
+#include <limits>
 
-#define MAX_ITER 50
-////////////////////////////////////////////////////////////////////////
-uint32_t RMHD_PressureFix(double *u, double *v, RunConfig &run_config)
-/*!
-  
-  \return Error codes are:
-  - 0 = success
-  - ERR_PRESSURE_FIX  if either v^2 > 1 or too many iterations are found*/
-////////////////////////////////////////////////////////////////////////
+uint32_t RMHD_PressureFix(double *u, double *v, RunConfig &rc)
 {
-  uint32_t err = 0;
-  int    k;
-  double v2,  f, W, W2, S2_W2;
-  double fmin, v2min, v2max;
-  double lor, plor, scrh, w_1;
-  double D  = u[RHO];
-  double S  = u[MX1]*u[BX1] + u[MX2]*u[BX2] + u[MX3]*u[BX3];
-  double m2 = u[MX1]*u[MX1] + u[MX2]*u[MX2] + u[MX3]*u[MX3];
-  double B2 = u[BX1]*u[BX1] + u[BX2]*u[BX2] + u[BX3]*u[BX3];
-  double S2 = S*S;
-  double p = run_config.small_prs;
+#if defined(_OPENACC) || defined(_OPENMP)
+  using Real = double;
+#else
+  using Real = long double;
+#endif
+  const Real D=u[RHO], p=rc.small_prs;
+  if (!(D>0 && p>0)) return ERR_PRESSURE_FIX;
+#if EOS == IDEAL
+  const Real gamma=rc.gamma;
+  if (!(gamma>1)) return ERR_PRESSURE_FIX;
+  const Real a=p*gamma/(gamma-1);
+#endif
+  const Real bx=u[BX1], by=u[BX2], bz=u[BX3];
+  const Real mx=u[MX1], my=u[MX2], mz=u[MX3];
+  const Real bb=bx*bx+by*by+bz*bz, mb=mx*bx+my*by+mz*bz;
+  const Real mm=mx*mx+my*my+mz*mz;
 
-  // ------------------------------------------------
-  // Use secant algorithm
-  // ------------------------------------------------
-
-/*
-  v2max = 1.0-1.e-8;
-  v2c = 0.95;
-  fc  = VelocitySquareFunc(v2c, par);
-  v2  = 0.96;
-  for (k = 1; k < MAX_ITER; k++){
-    f   = VelocitySquareFunc(v2, par);
-print ("%d,  v2 = %12.6e  f = %12.6e\n",k,v2,f);
-    if (done == 1) break;
-    dW  = (v2 - v2c)/(f - fc)*f;
-    v2c = v2; fc = f;
-    v2 -= dW;
-    v2 = MIN(v2max,v2);
-    v2 = MAX(v2, 0.0);
-    if (fabs(f) < 1.e-9) done = 1;
-  }
-
-  if (v2 >= 1.0 || k >= MAX_ITER) {
-    FILE *fp;
-    fp = fopen("pressure_fix.dat","w");
-    for (v2 = 0.99; v2 < 1.0; v2 += 1.e-5){
-      f = VelocitySquareFunc (v2, par);
-      fprintf (fp, "%12.6e  %12.6e\n", v2, f);
+  // x=1/Lorentz. For an ideal gas W=D/x+a/x^2. Both components of velocity (parallel
+  // and transverse to B) increase in magnitude as W decreases. Thus
+  // f=x^2+v^2-1 has a unique zero on (0,1], with f(0)=-1.
+  Real lo=0, hi=1;
+  for(int iter=0;iter<100;++iter){
+    const Real x=(lo+hi)/2;
+#if EOS == IDEAL
+    const Real W=(D*x+a)/(x*x);
+#elif EOS == TAUB
+    const Real W=(Real(2.5)*p+std::sqrt(Real(2.25)*p*p+D*D*x*x))/(x*x);
+#endif
+    const Real s=mb/W, h=W+bb;
+    const Real vv=(mm+s*s*(2*W+bb))/(h*h);
+    const Real f=(vv-1)+x*x;
+    if (!std::isfinite(f) || !std::isfinite(W)) return ERR_PRESSURE_FIX;
+    if (x==lo || x==hi || f==0) {
+      if (std::abs(f)>128*std::numeric_limits<Real>::epsilon())
+        return ERR_PRESSURE_FIX;
+      const double vx=(mx+s*bx)/h, vy=(my+s*by)/h, vz=(mz+s*bz)/h;
+      if (!(vx*vx+vy*vy+vz*vz<1.0)) return ERR_PRESSURE_FIX;
+      Real E=W-p+((1+vv)*bb-s*s)/2;
+#if RMHD_REDUCED_ENERGY == YES
+      E-=D;
+#endif
+      if (!std::isfinite(double(E)) || !(double(D*x)>0.)) return ERR_PRESSURE_FIX;
+      v[RHO]=D*x;
+      v[PRS]=p;
+      v[VX1]=vx;
+      v[VX2]=vy;
+      v[VX3]=vz;
+      u[ENG]=E;
+#if ENTROPY_SWITCH
+      u[ENTR]=v[RHO]*Entropy(v,rc);
+#endif
+      return 0;
     }
-    fclose(fp);
-    printLog ("! PressureFix: too many iter while fixing p , v^2 = %f\n", v2);
-
-    return (1);
+    if (f>0) hi=x;
+    else lo=x;
   }
-*/
-
-  // --------------------------------------------------------
-  // 2. Use bisection algorithm to solve f(v^2) = 0
-  // --------------------------------------------------------
-
-  // ----------------------------------------------
-  // 2a. Set lower bound for v^2
-  // ----------------------------------------------
-
-  v2min = v2 = 0.0;
-  lor  = 1.0/sqrt(1.0 - v2);
-  plor = p*lor;
-  #if EOS == IDEAL
-  double gamma = run_config.gamma;
-  W = (D + plor*gamma/(gamma - 1.0))*lor;
-  #elif EOS == TAUB
-  W = (2.5*plor + sqrt(2.25*plor*plor + D*D))*lor;
-  #endif
-  W2  = W*W;
-
-  f  = (S2*(2.0*W + B2) + m2*W2)/((W + B2)*(W + B2)*W2);
-  f -= v2;
-  fmin = f;
-
-  // ----------------------------------------------
-  // 2b. Set upper bound for v^2
-  // ----------------------------------------------
-
-  v2max = v2 = 1.0-1.e-9;
-  lor  = 1.0/sqrt(1.0 - v2);
-  plor = p*lor;
-  #if EOS == IDEAL
-  W = (D + plor*gamma/(gamma - 1.0))*lor;
-  #elif EOS == TAUB
-  W = (2.5*plor + sqrt(2.25*plor*plor + D*D))*lor;
-  #endif
-  W2  = W*W;
-
-  f  = (S2*(2.0*W + B2) + m2*W2)/((W + B2)*(W + B2)*W2);
-  f -= v2;
-
-  // ----------------------------------------------
-  // 2c. Start iterating
-  // ----------------------------------------------
-
-  for (k = 1; k < MAX_ITER; k++){
-
-    v2 = 0.5*(v2min + v2max);
-
-    lor  = 1.0/sqrt(1.0 - v2);
-    plor = p*lor;
-    #if EOS == IDEAL
-    W = (D + plor*gamma/(gamma - 1.0))*lor;
-    #elif EOS == TAUB
-    W = (2.5*plor + sqrt(2.25*plor*plor + D*D))*lor;
-    #endif
-    W2  = W*W;
-
-    f  = (S2*(2.0*W + B2) + m2*W2)/((W + B2)*(W + B2)*W2);
-    f -= v2;
-
-    if (f*fmin > 0.0){
-      v2min = v2; fmin = f;
-    }else{
-      v2max = v2;
-    }
-    if (fabs(f) < 1.e-9) break;
-  }
-
-  if (v2 >= 1.0 && k  == MAX_ITER) return ERR_PRESSURE_FIX;
-
-  // ----------------------------------------------
-  // 3. Complete conversion
-  // ----------------------------------------------
-
-  v[RHO] = D/lor;
-  v[PRS] = p;
-
-  w_1  = 1.0/(W + B2);
-  scrh = S/W;
-  v[VX1] = w_1*(u[MX1] + scrh*u[BX1]);
-  v[VX2] = w_1*(u[MX2] + scrh*u[BX2]);
-  v[VX3] = w_1*(u[MX3] + scrh*u[BX3]);
-
-  // ----------------------------------------------
-  // 4. For consistency, redefine energy, proper
-  // density and entropy
-  // ----------------------------------------------
-
-  S2_W2   = S2/W2;
-  #if RMHD_REDUCED_ENERGY == YES
-  u[ENG] = W - D - p + 0.5*(1.0 + v2)*B2 - 0.5*S2_W2;
-  #else
-  u[ENG] = W - p + 0.5*(1.0 + v2)*B2 - 0.5*S2_W2;
-  #endif
-
-  // Recompute entropy consistently 
-
-  #if ENTROPY_SWITCH
-  u[ENTR] = v[RHO]*Entropy(v, run_config);
-  #endif
-
-  return err;  // return error/success -- 
+  return ERR_PRESSURE_FIX;
 }
-
-#undef MAX_ITER

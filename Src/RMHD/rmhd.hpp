@@ -138,6 +138,11 @@ enum KWAVES {
                                       //    minus the mass density contribution. */
 #endif
 
+// Opt-in per-sweep count of mixed-sign EW faces with a normal-field jump.
+#ifndef RMHD_HLLEM_EW_STATS
+#define RMHD_HLLEM_EW_STATS NO
+#endif
+
 // One policy for the HLLC and HLLD fluid Riemann solvers. Work in the
 // local orthonormal frame, before RHS metric/area transformations.
 #ifndef RMHD_ENTROPY_FIX
@@ -261,6 +266,9 @@ void Powell (double **, double **, double **, Grid *, double **, int, int);
 #pragma omp end declare target
 
 void HLL_Solver_T    (Data *, timeStep *, Grid *, RBox *, int);
+#if PHYSICS == RMHD && EOS == IDEAL
+void HLLEM_Solver_T  (Data *, timeStep *, Grid *, RBox *, int);
+#endif
 void HLLC_Solver_T   (Data *, timeStep *, Grid *, RBox *, int);
 void HLLD_Solver_T   (Data *, timeStep *, Grid *, RBox *, int);
 void LF_Solver_T     (Data *, timeStep *, Grid *, RBox *, int);

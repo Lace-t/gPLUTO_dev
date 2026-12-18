@@ -24,6 +24,28 @@
 #define UCT_HLLD          6
 #define UCT_GFORCE        7
 #define CT_MAXWELL        8
+#define CUCT              9
+#define CUCT_AA          10
+#define CUCT_CLASSICAL   11
+
+// Reuse ARITHMETIC's signed face-flux storage, ghost extent and FOFC path.
+#if CT_EMF_AVERAGE == CUCT || CT_EMF_AVERAGE == CUCT_AA || CT_EMF_AVERAGE == CUCT_CLASSICAL
+  #if DIMENSIONS != 3 || GEOMETRY != CARTESIAN || defined(HIGH_ORDER) || BACKGROUND_FIELD == YES || (PHYSICS != RMHD && PHYSICS != MHD) || defined(_OPENACC) || defined(_OPENMP)
+    #error "CUCT requires 3D Cartesian CPU MHD/RMHD without background splitting"
+  #endif
+  #if PHYSICS == RMHD && EOS != IDEAL
+    #error "RMHD CUCT currently requires ideal gas"
+  #endif
+  #if CT_EMF_AVERAGE == CUCT_AA
+    #define GPLUTO_CUCT_KIND 2
+  #elif CT_EMF_AVERAGE == CUCT_CLASSICAL
+    #define GPLUTO_CUCT_KIND 3
+  #else
+    #define GPLUTO_CUCT_KIND 1
+  #endif
+  #undef CT_EMF_AVERAGE
+  #define CT_EMF_AVERAGE ARITHMETIC
+#endif
 
 // ---- staggered component labels ---- 
 

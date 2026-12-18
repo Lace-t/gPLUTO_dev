@@ -27,6 +27,9 @@
 */
 ////////////////////////////////////////////////////////////////////////////
 #include "gpluto.hpp"
+#ifdef GPLUTO_CUCT_KIND
+#include "ct_cuct.hpp"
+#endif
 
 void CT_IntegrateEMF (EMF *emf, Grid *grid, RBox *box);
 
@@ -213,7 +216,12 @@ void CT_ComputeEMF (const Data *data, Grid *grid, RBox *box)
 
   // 1. Select EMF-averaging scheme
 
-  #if CT_EMF_AVERAGE == ARITHMETIC
+  #ifdef GPLUTO_CUCT_KIND
+  #if CT_ENERGY_CORRECTION > 1
+    #error "CUCT does not implement conservative CT energy correction"
+  #endif
+  cuct::compute(data,grid,box);
+  #elif CT_EMF_AVERAGE == ARITHMETIC
 
   CT_EMF_ArithmeticAverage (emf, 0.25, box);
 

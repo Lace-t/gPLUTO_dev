@@ -123,7 +123,15 @@ void ShowConfig (char *ini_file, RunConfig &run_config)
     
   #elif DIVB_CONTROL == CONSTRAINED_TRANSPORT
     print ("CT/");
-    #if CT_EMF_AVERAGE == ARITHMETIC
+    #if defined(GPLUTO_CUCT_KIND)
+    #if GPLUTO_CUCT_KIND == 2
+    print ("CUCT_AA]\n");
+    #elif GPLUTO_CUCT_KIND == 3
+    print ("CUCT_CLASSICAL]\n");
+    #else
+    print ("CUCT]\n");
+    #endif
+    #elif CT_EMF_AVERAGE == ARITHMETIC
     print ("Ar. average]\n");
     #elif CT_EMF_AVERAGE == CT_CONTACT
     print ("CT_CONTACT]\n");

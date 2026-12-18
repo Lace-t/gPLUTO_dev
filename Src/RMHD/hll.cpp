@@ -27,8 +27,23 @@
 */
 ////////////////////////////////////////////////////////////////////////
 #include "gpluto.hpp"
+#if PHYSICS == RMHD && EOS == IDEAL
+#if RMHD_ENTROPY_FIX == YES
+#include "entropy_guard.hpp"
+#endif
 
+namespace RMHD_HLLEM {
+#pragma omp declare target
+#pragma acc routine seq
 template<int dir>
+bool correction(const double *vl, const double *vr, const double *ul,
+                const double *ur, double gamma, double left,
+                double right, double *result);
+#pragma omp end declare target
+}
+#endif
+
+template<int dir, bool hllem = false>
 void HLL_Solver (Data *, timeStep *, Grid *, RBox *);
 
 ////////////////////////////////////////////////////////////////////////
@@ -42,11 +57,20 @@ void HLL_Solver_T (Data *data, timeStep *Dts, Grid *grid, RBox *box, int dir)
   else if (dir == KDIR) HLL_Solver<KDIR>(data, Dts, grid, box);
 }
 
+#if PHYSICS == RMHD && EOS == IDEAL
+void HLLEM_Solver_T (Data *data, timeStep *Dts, Grid *grid, RBox *box, int dir)
+{
+  if      (dir == IDIR) HLL_Solver<IDIR, true>(data, Dts, grid, box);
+  else if (dir == JDIR) HLL_Solver<JDIR, true>(data, Dts, grid, box);
+  else if (dir == KDIR) HLL_Solver<KDIR, true>(data, Dts, grid, box);
+}
+#endif
+
 ////////////////////////////////////////////////////////////////////////
 /*!
 */
 ////////////////////////////////////////////////////////////////////////
-template<int dir>
+template<int dir, bool hllem>
 void HLL_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
 {
   int      i, j, k, nv;
@@ -95,9 +119,16 @@ void HLL_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
   //    in the direction given by dir.
   // ------------------------------------------------------
 
+  #if PHYSICS == RMHD && EOS == IDEAL && DIVB_CONTROL == EIGHT_WAVES && RMHD_HLLEM_EW_STATS == YES
+  unsigned long long ew_mixed_faces = 0, ew_bn_jumps = 0;
+  #pragma omp target teams distribute parallel for collapse(3) reduction(+:ew_mixed_faces,ew_bn_jumps)
+  #pragma acc parallel loop collapse(3) present(data, run_config, grid, Dts) \
+                           copy(err_kernel) reduction(+:ew_mixed_faces,ew_bn_jumps)
+  #else
   #pragma omp target teams distribute parallel for collapse(3) 
   #pragma acc parallel loop collapse(3) present(data, run_config, grid, Dts)\
                                         copy(err_kernel)
+  #endif
   for (k = kbeg; k <= kend; k++){
   for (j = jbeg; j <= jend; j++){
   for (i = ibeg; i <= iend; i++){
@@ -210,6 +241,29 @@ void HLL_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
     PSIn(i) = flux(i,BXn);
     #endif
 
+    #if PHYSICS == RMHD && EOS == IDEAL
+    if constexpr (hllem) {
+      if (bL < 0.0 && bR > 0.0) {
+        #if DIVB_CONTROL == EIGHT_WAVES && RMHD_HLLEM_EW_STATS == YES
+        ++ew_mixed_faces;
+        ew_bn_jumps += vl[BXn] != vr[BXn];
+        #endif
+        double candidate[NVAR];
+        #pragma acc loop seq
+        NFLX_LOOP(nv) candidate[nv] = flux(i,nv);
+        if (RMHD_HLLEM::correction<dir>(vl, vr, ul, ur, run_config.gamma,
+                                        bL, bR, candidate)) {
+          #if RMHD_ENTROPY_FIX == YES
+          EntropyGuard::apply_flux<dir>(vl, vr, ul, ur, fl, fr, Sl, Sr,
+                                        vl[BXn], candidate, run_config, pl, pr);
+          #endif
+          #pragma acc loop seq
+          NFLX_LOOP(nv) flux(i,nv) = candidate[nv];
+        }
+      }
+    }
+    #endif
+
     // 2e. Compute tracer fluxes
 
     #if NSCL > 0
@@ -249,6 +303,13 @@ void HLL_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
     #endif
 
   }}}  // End for (i,j,k)
+
+  #if PHYSICS == RMHD && EOS == IDEAL && DIVB_CONTROL == EIGHT_WAVES && RMHD_HLLEM_EW_STATS == YES
+  if constexpr (hllem) {
+    printLog("! HLLEM EW dir=%d: Bn-jump HLL faces=%llu/%llu mixed-sign faces\n",
+             dir, ew_bn_jumps, ew_mixed_faces);
+  }
+  #endif
 
   // ------------------------------------------------------
   // 3. Error Check / Quit condition

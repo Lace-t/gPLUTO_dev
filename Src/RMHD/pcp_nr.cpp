@@ -325,12 +325,14 @@ void RMHD_PCP_SetFallback(const double *u, double *v, RunConfig &run_config)
 // PCP_NR
 
 typedef struct {
-  double f, df, lor, rho, p, v2;
+  double f, rho, p, v2;
+  double vp2, vt2, invw2, invlor;
 } PCPEval;
 
 #pragma acc routine seq
 static int PCPEvaluate(double xi, double D, double fluid_energy, double B2,
-                       double beta1, double beta2, double g0, PCPEval *out)
+                       double beta1, double sqrt_beta1, double beta2, double g0,
+                       PCPEval *out)
 {
   if (!(xi > 0.0) || !PCPFinite(xi)) {
     return 0;
@@ -339,64 +341,46 @@ static int PCPEvaluate(double xi, double D, double fluid_energy, double B2,
   const double vp2 = (beta1 / xi) / xi;
   const double vt2 = (beta2 / eta) / eta;
   // Factor 1-v_parallel^2 before subtracting the transverse contribution.
-  const double vp = sqrt(beta1) / xi;
+  const double vp = sqrt_beta1 / xi;
   const double invw2 = PCPFma(1.0 - vp, 1.0 + vp, -vt2);
   if (!(invw2 > 0.0) || !PCPFinite(invw2)) {
     return 0;
   }
   const double invlor = sqrt(invw2);
   const double v2 = vp2 + vt2;
-  const double phi_a = -((vp2 / xi) + (vt2 / eta));
   // Avoid xi/W^2 - D/W as two separately rounded products.
   const double vterm = invlor * PCPFma(xi, invlor, -D);
-  out->lor = 1.0 / invlor;
+  out->vp2 = vp2;
+  out->vt2 = vt2;
+  out->invw2 = invw2;
+  out->invlor = invlor;
   out->v2 = v2;
   out->rho = D * invlor;
   out->p = g0 * vterm;
   // E = xi-p+B^2/2+B^2*v_perp^2/2.  Parallel magnetic terms
   // cancel analytically, including in F', before floating-point evaluation.
   out->f = (xi - out->p) + PCPFma(0.5 * B2, vt2, -fluid_energy);
-  out->df = 1.0 - (B2 / eta) * vt2 -
-            g0 * (invw2 - 2.0 * xi * phi_a + D * phi_a / invlor);
-  return PCPFinite(out->f) && PCPFinite(out->df) && PCPFinite(out->rho) &&
+  return PCPFinite(out->f) && PCPFinite(out->rho) &&
          PCPFinite(out->p) && PCPFinite(v2) && v2 >= 0.0;
 }
 
 #pragma acc routine seq
 static double PCPCubicRoot(double E, double D, double B2, double tau)
 {
-  // Same positive root xi_c of x^3+(B^2-E)x^2-c=0 as Cai (2.11).
-  // Scale the polynomial and use bracketed Newton to avoid cancellation
-  // in Cardano/trigonometric formulas when the positive root is small.
+  // Cai et al. (2.12) gives the positive root using real arithmetic.
   const double a = B2 - E;
-  const double cmag = hypot(sqrt(B2) * D, tau) / sqrt(2.0);
-  const double cr = pow(cmag, 2.0 / 3.0);
-  const double scale = fmax(fabs(a), cr);
-  if (!(scale > 0.0) || !PCPFinite(scale)) {
-    return 0.0;
+  const double a0 = -0.5 * (B2 * D * D + tau * tau);
+  const double delta = 27.0 * a0 + 4.0 * a * a * a;
+
+  if (delta > 0.0) {
+    const double arg = 1.0 + 13.5 * a0 / (a * a * a);
+    const double theta = acos(fmax(-1.0, fmin(1.0, arg)));
+    return -a / 3.0 * (1.0 - 2.0 * cos(theta / 3.0 - acos(-1.0) / 3.0));
   }
-  const double aa = a / scale;
-  const double rr = cr / scale;
-  const double cc = rr * rr * rr;
-  double lo = fmax(0.0, -aa);
-  double hi = lo + rr;
-  double x = hi;
-  for (int k = 0; k < 100; ++k) {
-    const double f = PCPFma(x * x, x + aa, -cc);
-    if (f > 0.0) {
-      hi = x;
-    } else {
-      lo = x;
-    }
-    if (hi - lo <= 8.0 * DBL_EPSILON * hi) {
-      break;
-    }
-    const double df = x * (3.0 * x + 2.0 * aa);
-    const double trial = x - f / df;
-    x = (PCPFinite(trial) && trial > lo && trial < hi)
-            ? trial : lo + 0.5 * (hi - lo);
-  }
-  return scale * hi;
+
+  const double X1 = a * a * a + 13.5 * a0;
+  const double X2 = 1.5 * sqrt(fmax(0.0, 3.0 * a0 * delta));
+  return -(a + cbrt(X1 + X2) + cbrt(X1 - X2)) / 3.0;
 }
 
 /* Cai et al. one-dimensional PCP Newton recovery for an ideal EOS. */
@@ -459,6 +443,7 @@ int RMHD_PCP_NR(double *u, double *v, RunConfig &run_config)
     }
     beta1 = fmin(m2, beta1);
   }
+  const double sqrt_beta1 = sqrt(beta1);
   /* Paper (2.9)-(2.10): use xi_d when F(xi_d) <= 0, otherwise xi_c.
      The proven safe initial value replaces the former bracket search. */
   alpha1 = B2 - E;
@@ -470,23 +455,31 @@ int RMHD_PCP_NR(double *u, double *v, RunConfig &run_config)
   } else {
     xi = (phi - 2.0 * alpha1) / 3.0;
   }
-  if (!PCPEvaluate(xi, D, fluid_energy, B2, beta1, beta2, g0, &ev)) {
+  if (!PCPEvaluate(xi, D, fluid_energy, B2, beta1, sqrt_beta1, beta2, g0, &ev)) {
     return 1;
   }
   if (ev.f > 0.0) {
     xi = PCPCubicRoot(E, D, B2, tau);
-    if (!PCPEvaluate(xi, D, fluid_energy, B2, beta1, beta2, g0, &ev)) {
+    if (!PCPEvaluate(xi, D, fluid_energy, B2, beta1, sqrt_beta1, beta2, g0, &ev)) {
       return 1;
     }
   }
   for (k = 0; k < PCP_MAX_ITER; k++) {
-    if (ev.p <= 0.0 || ev.rho <= 0.0 || ev.df <= 0.0) {
+    if (ev.p <= 0.0 || ev.rho <= 0.0) {
+      return 1;
+    }
+    // Only an accepted iterate that will take a Newton step needs F'.
+    const double eta = xi + B2;
+    const double phi_a = -((ev.vp2 / xi) + (ev.vt2 / eta));
+    const double df = 1.0 - (B2 / eta) * ev.vt2 -
+                      g0 * (ev.invw2 - 2.0 * xi * phi_a + D * phi_a / ev.invlor);
+    if (!(df > 0.0) || !PCPFinite(df)) {
       return 1;
     }
     /* Algorithm A.1: unmodified Newton update, scale-relative step tolerance,
        and stop after more than three residual sign changes (round-off
        oscillation).  Compare signs without an underflow-prone product. */
-    xnew = xi - ev.f / ev.df;
+    xnew = xi - ev.f / df;
     if (!PCPFinite(xnew) || xnew <= 0.0) {
       return 1;
     }
@@ -498,7 +491,7 @@ int RMHD_PCP_NR(double *u, double *v, RunConfig &run_config)
     xi = xnew;
     /* Re-evaluate at the OUTPUT iterate: do not reuse rho,p at xi_n
        together with velocities calculated at xi_{n+1}. */
-    if (!PCPEvaluate(xi, D, fluid_energy, B2, beta1, beta2, g0, &ev)) {
+    if (!PCPEvaluate(xi, D, fluid_energy, B2, beta1, sqrt_beta1, beta2, g0, &ev)) {
       return 1;
     }
     if (step <= PCP_ROOT_TOL * fabs(xi) || nosc > 3) {

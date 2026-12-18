@@ -254,6 +254,15 @@ static void LF_SolverImpl(Data *data, timeStep *Dts, Grid *grid, RBox *box)
     #if (DIVB_CONTROL == CONSTRAINED_TRANSPORT)
     #if (CT_EMF_AVERAGE == ARITHMETIC) || (CT_EMF_AVERAGE == CT_CONTACT)
     CT_Store_Arith<dir>(data, flux, i, ti, tj, tk);
+    #if CT_EMF_AVERAGE == CT_CONTACT
+    // Only roundoff should suppress the mass-flux sign. Both density and
+    // magnetic/thermal energies may use arbitrary normalization in RMHD.
+    const double contact_sign_tolerance = 64.0*2.220446049250313e-16
+        *fmax(fabs(ul[RHO]),fabs(ur[RHO]))*fmax(fabs(Sl),fabs(Sr));
+    data->emf->sv[dir](ti,tj,tk) = flux(i,RHO)>contact_sign_tolerance ? 1 :
+        flux(i,RHO)<-contact_sign_tolerance ? -1 : 0;
+    #endif
+
     #elif CT_EMF_AVERAGE == CT_FLUX
     CT_Store_Flux<dir>(data, fl, fr, flux, i, ti, tj, tk);
     #elif CT_EMF_AVERAGE == UCT_HLL

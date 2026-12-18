@@ -57,7 +57,21 @@ typedef struct RIEMANN_STATE{
   double w, sw, p, rho;
   double u[NVAR], R[NVAR];
   double S, Sa;
+  double one_minus_S2, G, C, transverse_coupling;
 } Riemann_State;
+
+#pragma acc routine seq
+template<int dir>
+inline void HLLD_PreparePressureState(Riemann_State &state, double Bx)
+{
+  GEN_INDEX_CYCLE(dir, MX1, MXn, MXt, MXb);
+  GEN_INDEX_CYCLE(dir, BX1, BXn, BXt, BXb);
+  const double *R = state.R;
+  state.one_minus_S2 = 1.0 - state.S*state.S;
+  state.G = R[BXt]*R[BXt] + R[BXb]*R[BXb];
+  state.C = R[BXt]*R[MXt] + R[BXb]*R[MXb];
+  state.transverse_coupling = state.C + Bx*(state.S*R[MXn] - R[ENG]);
+}
 
 template<int dir>
 double HLLD_Fstar (Riemann_State *, Riemann_State *, double, double, double *, Grid *);
@@ -263,6 +277,7 @@ void HLLD_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
       // 2e. Compute HLLD Flux when  SL < 0 < SR
 
       int switch_to_hll = 0;
+      bool invalid_pressure_update = false;
       double p0, f0;
       double dS_1 = 1.0/(Sr - Sl);
       double p, f, dp, Sc;
@@ -316,6 +331,8 @@ void HLLD_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
       PaL.R[ENG] += PaL.R[RHO];
       PaR.R[ENG] += PaR.R[RHO];
       #endif
+      HLLD_PreparePressureState<dir>(PaL, Bx);
+      HLLD_PreparePressureState<dir>(PaR, Bx);
 
       // 2e4. Provide initial guess
 
@@ -371,13 +388,29 @@ void HLLD_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
             break;
           }
 
+          // Keep the pressure used to compute the converged wave states.
+          if (fabs(f) < 1.e-6) break;
+          if (f == f0) {
+            invalid_pressure_update = true;
+            break;
+          }
           dp = (p - p0)/(f - f0)*f;
+          if (!isfinite(dp) || !isfinite(p - dp)) {
+            invalid_pressure_update = true;
+            break;
+          }
+          if (fabs(dp) < 1.e-5*p) break;
           p0 = p; f0 = f;
           p -= dp;
           if (p < 0.0) p = 1.e-6;
-          if (fabs(dp) < 1.e-5*p || fabs(f) < 1.e-6) break;
         }
       } else p = p0;
+
+      if (invalid_pressure_update) {
+        ATOMIC_ERR_UPDATE(err_kernel, ERR_RIEMANN_SOLVE_FAIL, ERR_QUIT);
+        KERNEL_ERR_UPDATE(data->err(ti,tj,tk), ERR_RIEMANN_SOLVE_FAIL, ERR_QUIT);
+        continue;
+      }
 
       // #if HLLD_DEBUG == YES
       // HLLD_PrintWhatsWrong(&PaL, &PaR, phll, phll, p0Bx, p, vL, vR);
@@ -526,6 +559,15 @@ void HLLD_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
     #if (DIVB_CONTROL == CONSTRAINED_TRANSPORT)
     #if (CT_EMF_AVERAGE == ARITHMETIC) || (CT_EMF_AVERAGE == CT_CONTACT)
     CT_Store_Arith<dir>(data, flux, i, ti, tj, tk);
+    #if CT_EMF_AVERAGE == CT_CONTACT
+    // Only roundoff should suppress the mass-flux sign. Both density and
+    // magnetic/thermal energies may use arbitrary normalization in RMHD.
+    const double contact_sign_tolerance = 64.0*2.220446049250313e-16
+        *fmax(fabs(ul[RHO]),fabs(ur[RHO]))*fmax(fabs(Sl),fabs(Sr));
+    data->emf->sv[dir](ti,tj,tk) = flux(i,RHO)>contact_sign_tolerance ? 1 :
+        flux(i,RHO)<-contact_sign_tolerance ? -1 : 0;
+    #endif
+
     #elif CT_EMF_AVERAGE == CT_FLUX
     CT_Store_Flux<dir>(data, fl, fr, flux, i, ti, tj, tk);
     #elif CT_EMF_AVERAGE == UCT_HLL
@@ -548,6 +590,8 @@ void HLLD_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
   #endif
 
   #if WARNING_MESSAGES >= 0 
+  if (err_kernel & ERR_RIEMANN_SOLVE_FAIL)
+    QuitPLUTO("HLLD_Solver(): invalid secant pressure update", err_kernel);
   if (err_kernel & ERR_QUIT) QuitPLUTO("from HLLD_Solver()",err_kernel);
   #endif
 
@@ -658,20 +702,18 @@ int HLLD_GetRiemannState (Riemann_State *Pv, double p, double Bx, int side,
   S = Pv->S;
   R = Pv->R;
 
-  A = R[MXn] + p*(1.0 - S*S) - S*R[ENG];         // Eq. [26] 
-  G = R[BXt]*R[BXt] + R[BXb]*R[BXb];             // Eq. [27] 
-  C = R[BXt]*R[MXt] + R[BXb]*R[MXb];             // Eq. [28] 
+  A = R[MXn] + p*Pv->one_minus_S2 - S*R[ENG];    // Eq. [26]
+  G = Pv->G;                                    // Eq. [27]
+  C = Pv->C;                                    // Eq. [28]
   X = Bx*(A*S*Bx + C) - (A + G)*(S*p + R[ENG]);  // Eq. [30] 
 
   // Compute the numerators of Eqs. [23,23,45] 
 
   vx = ( Bx*(A*Bx + C*S) - (R[MXn] + p)*(G + A) );
 
-  vy = ( - (A + G - Bx*Bx*(1.0 - S*S))*R[MXt]
-         + R[BXt]*(C + Bx*(S*R[MXn] - R[ENG])) );
-
-  vz = ( - (A + G - Bx*Bx*(1.0 - S*S))*R[MXb]
-         + R[BXb]*(C + Bx*(S*R[MXn] - R[ENG])) );
+  const double transverse_factor = A + G - Bx*Bx*Pv->one_minus_S2;
+  vy = -transverse_factor*R[MXt] + R[BXt]*Pv->transverse_coupling;
+  vz = -transverse_factor*R[MXb] + R[BXb]*Pv->transverse_coupling;
 
   scrh = vx*R[MXn] + vy*R[MXt] + vz*R[MXb];
   scrh = X*R[ENG] - scrh;
