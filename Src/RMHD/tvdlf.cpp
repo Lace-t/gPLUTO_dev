@@ -252,7 +252,7 @@ static void LF_SolverImpl(Data *data, timeStep *Dts, Grid *grid, RBox *box)
     // 2f. Store emf-flux components for CT 
 
     #if (DIVB_CONTROL == CONSTRAINED_TRANSPORT)
-    #if (CT_EMF_AVERAGE == ARITHMETIC) || (CT_EMF_AVERAGE == CT_CONTACT)
+    #ifdef CT_STORES_SIGNED_FACE_FLUX
     CT_Store_Arith<dir>(data, flux, i, ti, tj, tk);
     #if CT_EMF_AVERAGE == CT_CONTACT
     // Only roundoff should suppress the mass-flux sign. Both density and

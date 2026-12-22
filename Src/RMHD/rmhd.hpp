@@ -290,16 +290,16 @@ void Source (Data *, Grid *, double);
 
 // These are the CT EMF paths actually populated by both RMHD solvers.
 #if RMHD_ENTROPY_FIX == YES && DIVB_CONTROL == CONSTRAINED_TRANSPORT
-#if CT_EMF_AVERAGE != ARITHMETIC && CT_EMF_AVERAGE != CT_CONTACT && CT_EMF_AVERAGE != CT_FLUX && CT_EMF_AVERAGE != UCT_HLL
-#error "RMHD_ENTROPY_FIX supports arithmetic/contact/flux/UCT_HLL CT EMFs"
+#if !defined(CT_STORES_SIGNED_FACE_FLUX) && CT_EMF_AVERAGE != CT_FLUX && CT_EMF_AVERAGE != UCT_HLL
+#error "RMHD_ENTROPY_FIX supports arithmetic/contact/CUCTR/flux/UCT_HLL CT EMFs"
 #endif
 #endif
 
 #include "eos.hpp"
 #include "vel_limiter.hpp"
 #if PCP_FOFC == YES
-#if DIVB_CONTROL == CONSTRAINED_TRANSPORT && CT_EMF_AVERAGE != ARITHMETIC && CT_EMF_AVERAGE != CT_CONTACT && CT_EMF_AVERAGE != CT_FLUX && CT_EMF_AVERAGE != UCT_HLL
-#error "PCP LLF correction supports arithmetic/contact/flux/UCT_HLL CT EMFs"
+#if DIVB_CONTROL == CONSTRAINED_TRANSPORT && !defined(CT_STORES_SIGNED_FACE_FLUX) && CT_EMF_AVERAGE != CT_FLUX && CT_EMF_AVERAGE != UCT_HLL
+#error "PCP LLF correction supports arithmetic/contact/CUCTR/flux/UCT_HLL CT EMFs"
 #endif
 #endif
 

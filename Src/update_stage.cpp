@@ -78,7 +78,7 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
   // 0b. Set the stencil in the transverse direction
 
 #ifdef STAGGERED_MHD
-  #if CT_EMF_AVERAGE == ARITHMETIC || CT_EMF_AVERAGE == CT_CONTACT   
+  #ifdef CT_STORES_SIGNED_FACE_FLUX
   ntr = 1;
   #else
   ntr = grid->nghost[IDIR];
@@ -125,6 +125,9 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
   // #if PHYSICS == RMHD && PCP_NR == YES
   // RMHD_PCP_LimitFaces(data, grid, &sweep_box, IDIR);
   // #endif
+#ifdef CT_AXIAL_DIR
+  if constexpr (CT_AXIAL_DIR == IDIR) CT_ReconstructAxialFaces(data, grid, &sweep_box, box);
+#endif
   data->fluidRiemannSolver(data, Dts, grid, &sweep_box, IDIR);
 
 #if PHYSICS == RMHD && PCP_FOFC == YES
@@ -221,6 +224,9 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
   // #if PHYSICS == RMHD && PCP_NR == YES
   // RMHD_PCP_LimitFaces(data, grid, &sweep_box, JDIR);
   // #endif
+#ifdef CT_AXIAL_DIR
+  if constexpr (CT_AXIAL_DIR == JDIR) CT_ReconstructAxialFaces(data, grid, &sweep_box, box);
+#endif
   data->fluidRiemannSolver(data, Dts, grid, &sweep_box, JDIR);
 
 #if PHYSICS == RMHD && PCP_FOFC == YES
@@ -320,6 +326,9 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
   // #if PHYSICS == RMHD && PCP_NR == YES
   // RMHD_PCP_LimitFaces(data, grid, &sweep_box, KDIR);
   // #endif
+#ifdef CT_AXIAL_DIR
+  if constexpr (CT_AXIAL_DIR == KDIR) CT_ReconstructAxialFaces(data, grid, &sweep_box, box);
+#endif
   data->fluidRiemannSolver(data, Dts, grid, &sweep_box, KDIR);
 
 #if PHYSICS == RMHD && PCP_FOFC == YES

@@ -123,20 +123,16 @@ void ShowConfig (char *ini_file, RunConfig &run_config)
     
   #elif DIVB_CONTROL == CONSTRAINED_TRANSPORT
     print ("CT/");
-    #if defined(GPLUTO_CUCT_KIND)
-    #if GPLUTO_CUCT_KIND == 2
-    print ("CUCT_AA]\n");
-    #elif GPLUTO_CUCT_KIND == 3
-    print ("CUCT_CLASSICAL]\n");
-    #else
-    print ("CUCT]\n");
-    #endif
+    #ifdef GPLUTO_CUCTR
+    print ("CUCTR, axis X%d]\n", CUCTR_AXIS+1);
     #elif CT_EMF_AVERAGE == ARITHMETIC
     print ("Ar. average]\n");
     #elif CT_EMF_AVERAGE == CT_CONTACT
     print ("CT_CONTACT]\n");
     #elif CT_EMF_AVERAGE == UCT0
     print ("UCT0]\n");
+    #elif CT_EMF_AVERAGE == UCT_HLL && defined(UCT_HLL_AXIS)
+    print ("UCT_HLL, paired reconstruction, axis X%d]\n", UCT_HLL_AXIS+1);
     #elif CT_EMF_AVERAGE == UCT_HLL
     print ("UCT_HLL]\n");
     #elif CT_EMF_AVERAGE == CT_FLUX

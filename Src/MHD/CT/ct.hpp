@@ -24,27 +24,57 @@
 #define UCT_HLLD          6
 #define UCT_GFORCE        7
 #define CT_MAXWELL        8
-#define CUCT              9
-#define CUCT_AA          10
-#define CUCT_CLASSICAL   11
+#define CUCTR            12
 
-// Reuse ARITHMETIC's signed face-flux storage, ghost extent and FOFC path.
-#if CT_EMF_AVERAGE == CUCT || CT_EMF_AVERAGE == CUCT_AA || CT_EMF_AVERAGE == CUCT_CLASSICAL
-  #if DIMENSIONS != 3 || GEOMETRY != CARTESIAN || defined(HIGH_ORDER) || BACKGROUND_FIELD == YES || (PHYSICS != RMHD && PHYSICS != MHD) || defined(_OPENACC) || defined(_OPENMP)
-    #error "CUCT requires 3D Cartesian CPU MHD/RMHD without background splitting"
-  #endif
-  #if PHYSICS == RMHD && EOS != IDEAL
-    #error "RMHD CUCT currently requires ideal gas"
-  #endif
-  #if CT_EMF_AVERAGE == CUCT_AA
-    #define GPLUTO_CUCT_KIND 2
-  #elif CT_EMF_AVERAGE == CUCT_CLASSICAL
-    #define GPLUTO_CUCT_KIND 3
+#if (DIVB_CONTROL == CONSTRAINED_TRANSPORT)
+#ifndef CT_EMF_AVERAGE
+  #if PHYSICS == ResRMHD
+    #define  CT_EMF_AVERAGE         CT_MAXWELL
   #else
-    #define GPLUTO_CUCT_KIND 1
+    #define  CT_EMF_AVERAGE         UCT_HLL
   #endif
-  #undef CT_EMF_AVERAGE
-  #define CT_EMF_AVERAGE ARITHMETIC
+#endif
+#endif
+
+// UCT_HLL_AXIS opts into paired FV/CT reconstruction in the chosen sweep.
+// Keep UCT-HLL's velocity and HLL coefficient storage for this variant.
+#if CT_EMF_AVERAGE == UCT_HLL && defined(UCT_HLL_AXIS)
+  #define CT_AXIAL_DIR UCT_HLL_AXIS
+#elif CT_EMF_AVERAGE == CUCTR
+  // One coordinate direction for the whole grid. The upwind sign is local.
+  #ifndef CUCTR_AXIS
+    #if GEOMETRY == SPHERICAL
+      #define CUCTR_AXIS IDIR
+    #else
+      #define CUCTR_AXIS KDIR
+    #endif
+  #endif
+  #define CT_AXIAL_DIR CUCTR_AXIS
+  #define GPLUTO_CUCTR 1
+#endif
+
+#ifdef CT_AXIAL_DIR
+  #if DIMENSIONS != 3 || defined(HIGH_ORDER) || BACKGROUND_FIELD == YES || defined(_OPENACC) || defined(_OPENMP)
+    #error "Axial CT reconstruction requires 3D CPU without background splitting"
+  #endif
+  #if PHYSICS != RMHD || EOS != IDEAL || RECONSTRUCTION != LINEAR
+    #error "Axial CT reconstruction requires ideal RMHD with linear reconstruction"
+  #endif
+  #if GEOMETRY != CARTESIAN && GEOMETRY != CYLINDRICAL && GEOMETRY != SPHERICAL
+    #error "Axial CT reconstruction requires Cartesian, cylindrical or spherical geometry"
+  #endif
+  #if defined(NGHOST_USR) && NGHOST_USR == 1
+    #error "Axial CT reconstruction requires at least two ghost cells"
+  #endif
+  #if defined(CT_ENERGY_CORRECTION) && CT_ENERGY_CORRECTION > 1
+    #error "Axial CT reconstruction does not implement conservative CT energy correction"
+  #endif
+  static_assert(CT_AXIAL_DIR == IDIR || CT_AXIAL_DIR == JDIR || CT_AXIAL_DIR == KDIR,
+                "Choose IDIR, JDIR or KDIR for the CT transport axis");
+#endif
+
+#if CT_EMF_AVERAGE == ARITHMETIC || CT_EMF_AVERAGE == CT_CONTACT || defined(GPLUTO_CUCTR)
+  #define CT_STORES_SIGNED_FACE_FLUX 1
 #endif
 
 // ---- staggered component labels ---- 
@@ -107,16 +137,6 @@
 /* Default values                                                      */
 ////////////////////////////////////////////////////////////////////////
 
-#if (DIVB_CONTROL == CONSTRAINED_TRANSPORT)
-#ifndef CT_EMF_AVERAGE
-  #if PHYSICS == ResRMHD
-    #define  CT_EMF_AVERAGE         CT_MAXWELL
-  #else
-    #define  CT_EMF_AVERAGE         UCT_HLL
-  #endif
-#endif
-#endif
-
 #ifndef  CT_ENERGY_CORRECTION
  #define  CT_ENERGY_CORRECTION       0
 #endif
@@ -146,6 +166,9 @@ void CT_EMF_ArithmeticAverage (const EMF *, const double, RBox *);
 void CT_EMF_IntegrateToCorner (const Data *, const EMF *, RBox *);
 void CT_EMF_Riemann2D (const Data *, const EMF *, Grid *, RBox *);
 void CT_EMF_Flux(const Data *, const EMF *, Grid *, RBox *);
+void CT_EMF_CUCTR(const Data *, const EMF *, Grid *, RBox *);
+void CT_ReconstructAxialFaces(Data *, Grid *, RBox *, const RBox *);
+
 
 void   CT_EnergyCorrection (Data *, Ary4D &, double, Grid *, RBox *);
 double HD_EnergyFlux(double *, double *, int, RunConfig &);

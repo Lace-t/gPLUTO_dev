@@ -390,6 +390,12 @@ void HLLD_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
 
           // Keep the pressure used to compute the converged wave states.
           if (fabs(f) < 1.e-6) break;
+          // Repeated pressure floors can leave the secant with zero slope.
+          // Use the existing HLL flux only at the stalled interface.
+          if (f == f0 && isfinite(f)) {
+            switch_to_hll = 1;
+            break;
+          }
           if (f == f0) {
             invalid_pressure_update = true;
             break;
@@ -557,7 +563,7 @@ void HLLD_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
     // 2i. Store emf-flux components for CT 
 
     #if (DIVB_CONTROL == CONSTRAINED_TRANSPORT)
-    #if (CT_EMF_AVERAGE == ARITHMETIC) || (CT_EMF_AVERAGE == CT_CONTACT)
+    #ifdef CT_STORES_SIGNED_FACE_FLUX
     CT_Store_Arith<dir>(data, flux, i, ti, tj, tk);
     #if CT_EMF_AVERAGE == CT_CONTACT
     // Only roundoff should suppress the mass-flux sign. Both density and

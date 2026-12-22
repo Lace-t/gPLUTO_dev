@@ -126,7 +126,7 @@ void CT_Update(const Data *data, Ary3D (&Rs)[6], double dt, Grid *grid, RBox* bo
       for (i = ibeg; i <= iend; i++){
 
         int jb = grid->lbeg[JDIR];
-        int nphi = grid->nint[JDIR];
+        int nphi = grid->nint[KDIR];
 
         // Average Ez at the pole 
 
@@ -154,7 +154,7 @@ void CT_Update(const Data *data, Ary3D (&Rs)[6], double dt, Grid *grid, RBox* bo
       for (i = ibeg; i <= iend; i++){
 
         int je = grid->lend[JDIR]+1;
-        int nphi = grid->nint[JDIR];
+        int nphi = grid->nint[KDIR];
 
         // Average Ez at the pole 
 

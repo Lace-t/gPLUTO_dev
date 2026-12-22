@@ -222,6 +222,7 @@ void GFORCE_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
     //     we reverto to LF flux
 
     if (local_err) {
+      p_lw = 0.0; // LF fallback must not read an uninitialized LW pressure.
       ATOMIC_ERR_UPDATE(err_kernel, local_err);
       KERNEL_ERR_UPDATE(data->err(ti,tj,tk), local_err);
       om = 0.0;
@@ -284,7 +285,7 @@ void GFORCE_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
     // 2h. Store emf-flux components for CT 
 
     #if (DIVB_CONTROL == CONSTRAINED_TRANSPORT)
-    #if (CT_EMF_AVERAGE == ARITHMETIC) || (CT_EMF_AVERAGE == CT_CONTACT)
+    #ifdef CT_STORES_SIGNED_FACE_FLUX
     CT_Store_Arith<dir>(data, flux, i, ti, tj, tk);
     #elif CT_EMF_AVERAGE == CT_FLUX
     CT_Store_Flux<dir>(data, fl, fr, flux, i, ti, tj, tk);

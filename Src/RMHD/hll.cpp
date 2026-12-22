@@ -289,7 +289,7 @@ void HLL_Solver (Data *data, timeStep *Dts, Grid *grid, RBox *box)
     // 2g. Store emf-flux components for CT 
 
     #if (DIVB_CONTROL == CONSTRAINED_TRANSPORT)
-    #if (CT_EMF_AVERAGE == ARITHMETIC) || (CT_EMF_AVERAGE == CT_CONTACT)
+    #ifdef CT_STORES_SIGNED_FACE_FLUX
     CT_Store_Arith<dir>(data, flux, i, ti, tj, tk);
     #elif CT_EMF_AVERAGE == CT_FLUX
     CT_Store_Flux<dir>(data, fl, fr, flux, i, ti, tj, tk);

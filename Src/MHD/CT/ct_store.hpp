@@ -48,7 +48,7 @@
 */
 ////////////////////////////////////////////////////////////////////////
 
-#if (CT_EMF_AVERAGE == ARITHMETIC) || (CT_EMF_AVERAGE == CT_CONTACT)
+#ifdef CT_STORES_SIGNED_FACE_FLUX
 
 // Function prototype
 /**
