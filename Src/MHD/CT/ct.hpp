@@ -36,39 +36,46 @@
 #endif
 #endif
 
-// UCT_HLL_AXIS opts into paired FV/CT reconstruction in the chosen sweep.
-// Keep UCT-HLL's velocity and HLL coefficient storage for this variant.
-#if CT_EMF_AVERAGE == UCT_HLL && defined(UCT_HLL_AXIS)
-  #define CT_AXIAL_DIR UCT_HLL_AXIS
-#elif CT_EMF_AVERAGE == CUCTR
-  // One coordinate direction for the whole grid. The upwind sign is local.
-  #ifndef CUCTR_AXIS
-    #if GEOMETRY == SPHERICAL
-      #define CUCTR_AXIS IDIR
-    #else
-      #define CUCTR_AXIS KDIR
-    #endif
-  #endif
-  #define CT_AXIAL_DIR CUCTR_AXIS
+// Opt in to paired Q_D reconstruction in the FV sweep and CT edges.
+#ifndef CT_USE_CR
+  #define CT_USE_CR NO
+#endif
+
+// Shared transport axis for both the FV sweep and the CT edges.
+// Other UCT-HLL configurations retain the standard reconstruction.
+#if CT_EMF_AVERAGE == CUCTR
   #define GPLUTO_CUCTR 1
 #endif
 
-#ifdef CT_AXIAL_DIR
-  #if DIMENSIONS != 3 || defined(HIGH_ORDER) || BACKGROUND_FIELD == YES || defined(_OPENACC) || defined(_OPENMP)
-    #error "Axial CT reconstruction requires 3D CPU without background splitting"
+#if CT_EMF_AVERAGE == UCT_HLL || CT_EMF_AVERAGE == CUCTR
+  // Honour existing case files with a non-default direction.
+  #if !defined(CT_AXIAL_DIR)
+    #if CT_EMF_AVERAGE == UCT_HLL && defined(UCT_HLL_AXIS)
+      #define CT_AXIAL_DIR UCT_HLL_AXIS
+    #elif CT_EMF_AVERAGE == CUCTR && defined(CUCTR_AXIS)
+      #define CT_AXIAL_DIR CUCTR_AXIS
+    #endif
   #endif
-  #if PHYSICS != RMHD || EOS != IDEAL || RECONSTRUCTION != LINEAR
-    #error "Axial CT reconstruction requires ideal RMHD with linear reconstruction"
+
+  #if DIMENSIONS == 3 && PHYSICS == RMHD && EOS == IDEAL && RECONSTRUCTION == LINEAR && \
+      !defined(HIGH_ORDER) && BACKGROUND_FIELD != YES && !defined(_OPENACC) && !defined(_OPENMP) && \
+      (GEOMETRY == CARTESIAN || GEOMETRY == CYLINDRICAL || GEOMETRY == SPHERICAL) && \
+      (!defined(NGHOST_USR) || NGHOST_USR != 1) && \
+      (!defined(CT_ENERGY_CORRECTION) || CT_ENERGY_CORRECTION <= 1)
+    #ifndef CT_AXIAL_DIR
+      #if GEOMETRY == SPHERICAL
+        #define CT_AXIAL_DIR IDIR
+      #else
+        #define CT_AXIAL_DIR KDIR
+      #endif
+    #endif
+    #define GPLUTO_AXIAL_CT 1
+  #elif CT_EMF_AVERAGE == CUCTR || defined(CT_AXIAL_DIR)
+    #error "Axial CT needs 3D CPU ideal RMHD, LINEAR, Cartesian/cylindrical/spherical, >=2 ghosts, no background splitting or high-order/conservative CT correction"
   #endif
-  #if GEOMETRY != CARTESIAN && GEOMETRY != CYLINDRICAL && GEOMETRY != SPHERICAL
-    #error "Axial CT reconstruction requires Cartesian, cylindrical or spherical geometry"
-  #endif
-  #if defined(NGHOST_USR) && NGHOST_USR == 1
-    #error "Axial CT reconstruction requires at least two ghost cells"
-  #endif
-  #if defined(CT_ENERGY_CORRECTION) && CT_ENERGY_CORRECTION > 1
-    #error "Axial CT reconstruction does not implement conservative CT energy correction"
-  #endif
+#endif
+
+#ifdef GPLUTO_AXIAL_CT
   static_assert(CT_AXIAL_DIR == IDIR || CT_AXIAL_DIR == JDIR || CT_AXIAL_DIR == KDIR,
                 "Choose IDIR, JDIR or KDIR for the CT transport axis");
 #endif

@@ -125,7 +125,7 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
   // #if PHYSICS == RMHD && PCP_NR == YES
   // RMHD_PCP_LimitFaces(data, grid, &sweep_box, IDIR);
   // #endif
-#ifdef CT_AXIAL_DIR
+#if defined(GPLUTO_AXIAL_CT) && CT_USE_CR == YES
   if constexpr (CT_AXIAL_DIR == IDIR) CT_ReconstructAxialFaces(data, grid, &sweep_box, box);
 #endif
   data->fluidRiemannSolver(data, Dts, grid, &sweep_box, IDIR);
@@ -224,7 +224,7 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
   // #if PHYSICS == RMHD && PCP_NR == YES
   // RMHD_PCP_LimitFaces(data, grid, &sweep_box, JDIR);
   // #endif
-#ifdef CT_AXIAL_DIR
+#if defined(GPLUTO_AXIAL_CT) && CT_USE_CR == YES
   if constexpr (CT_AXIAL_DIR == JDIR) CT_ReconstructAxialFaces(data, grid, &sweep_box, box);
 #endif
   data->fluidRiemannSolver(data, Dts, grid, &sweep_box, JDIR);
@@ -326,7 +326,7 @@ void UpdateStage (Data *data, Ary4D &dUc, Ary3D (&dUs)[6], Grid *grid,
   // #if PHYSICS == RMHD && PCP_NR == YES
   // RMHD_PCP_LimitFaces(data, grid, &sweep_box, KDIR);
   // #endif
-#ifdef CT_AXIAL_DIR
+#if defined(GPLUTO_AXIAL_CT) && CT_USE_CR == YES
   if constexpr (CT_AXIAL_DIR == KDIR) CT_ReconstructAxialFaces(data, grid, &sweep_box, box);
 #endif
   data->fluidRiemannSolver(data, Dts, grid, &sweep_box, KDIR);

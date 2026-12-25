@@ -3,13 +3,13 @@
   \file
   \brief  Collects different EMF averaging schemes.
 
-  \author  A. Mignone   (andrea.mignone@unito.it)\n
+  \author  A. Mignqingq  (andrea.mignone@unito.it)\n
            M. Rossazza  (marco.rossazza@unito.it)
   \date    Nov 17, 2025
 */
 ////////////////////////////////////////////////////////////////////////
 #include "gpluto.hpp"
-#ifdef CT_AXIAL_DIR
+#ifdef GPLUTO_AXIAL_CT
 #include <algorithm>
 #include <limits>
 #include <vector>
@@ -651,7 +651,7 @@ void CT_EMF_Riemann2D(const Data *data, const EMF *emf, Grid *grid, RBox *box)
       double dL = 0.5*(emf->dL[IDIR](i,j-1,k) + emf->dL[IDIR](i,j,k));
       double dR = 0.5*(emf->dR[IDIR](i,j-1,k) + emf->dR[IDIR](i,j,k));
 
-      #if CT_EMF_AVERAGE == UCT_HLL && defined(UCT_HLL_AXIS) && UCT_HLL_AXIS == IDIR
+      #if CT_EMF_AVERAGE == UCT_HLL && defined(GPLUTO_AXIAL_CT) && CT_USE_CR == YES && CT_AXIAL_DIR == IDIR
       reconstruct_hll_edge<JDIR>(data, grid, i, j, k, aL, aR, byL(i), byR(i));
       #endif
       double phi = dR*byR(i) - dL*byL(i);
@@ -720,7 +720,7 @@ emf->Ex3e_phix(i,j,k) = phi;
       double dL = 0.5*(emf->dL[IDIR](i,j,k-1) + emf->dL[IDIR](i,j,k));
       double dR = 0.5*(emf->dR[IDIR](i,j,k-1) + emf->dR[IDIR](i,j,k));
 
-      #if CT_EMF_AVERAGE == UCT_HLL && defined(UCT_HLL_AXIS) && UCT_HLL_AXIS == IDIR
+      #if CT_EMF_AVERAGE == UCT_HLL && defined(GPLUTO_AXIAL_CT) && CT_USE_CR == YES && CT_AXIAL_DIR == IDIR
       reconstruct_hll_edge<KDIR>(data, grid, i, j, k, aL, aR, bzL(i), bzR(i));
       #endif
       double phi = dR*bzR(i) - dL*bzL(i);
@@ -793,7 +793,7 @@ emf->Ex3e_phix(i,j,k) = phi;
       double dL = 0.5*(emf->dL[JDIR](i,j,k-1) + emf->dL[JDIR](i,j,k));
       double dR = 0.5*(emf->dR[JDIR](i,j,k-1) + emf->dR[JDIR](i,j,k));
 
-      #if CT_EMF_AVERAGE == UCT_HLL && defined(UCT_HLL_AXIS) && UCT_HLL_AXIS == JDIR
+      #if CT_EMF_AVERAGE == UCT_HLL && defined(GPLUTO_AXIAL_CT) && CT_USE_CR == YES && CT_AXIAL_DIR == JDIR
       reconstruct_hll_edge<KDIR>(data, grid, i, j, k, aL, aR, bzL(j), bzR(j));
       #endif
       double phi = dR*bzR(j) - dL*bzL(j);
@@ -861,7 +861,7 @@ emf->Ex3e_phix(i,j,k) = phi;
       double dL = 0.5*(emf->dL[JDIR](i-1,j,k) + emf->dL[JDIR](i,j,k));
       double dR = 0.5*(emf->dR[JDIR](i-1,j,k) + emf->dR[JDIR](i,j,k));
 
-      #if CT_EMF_AVERAGE == UCT_HLL && defined(UCT_HLL_AXIS) && UCT_HLL_AXIS == JDIR
+      #if CT_EMF_AVERAGE == UCT_HLL && defined(GPLUTO_AXIAL_CT) && CT_USE_CR == YES && CT_AXIAL_DIR == JDIR
       reconstruct_hll_edge<IDIR>(data, grid, i, j, k, aL, aR, bxL(j), bxR(j));
       #endif
       double phi = dR*bxR(j) - dL*bxL(j);
@@ -935,7 +935,7 @@ emf->Ex3e_phiy(i,j,k) = phi;
       double dL = 0.5*(emf->dL[KDIR](i-1,j,k) + emf->dL[KDIR](i,j,k));
       double dR = 0.5*(emf->dR[KDIR](i-1,j,k) + emf->dR[KDIR](i,j,k));
 
-      #if CT_EMF_AVERAGE == UCT_HLL && defined(UCT_HLL_AXIS) && UCT_HLL_AXIS == KDIR
+      #if CT_EMF_AVERAGE == UCT_HLL && defined(GPLUTO_AXIAL_CT) && CT_USE_CR == YES && CT_AXIAL_DIR == KDIR
       reconstruct_hll_edge<IDIR>(data, grid, i, j, k, aL, aR, bxL(k), bxR(k));
       #endif
       double phi = dR*bxR(k) - dL*bxL(k);
@@ -1004,7 +1004,7 @@ emf->Ex3e_phiy(i,j,k) = phi;
       double dL = 0.5*(emf->dL[KDIR](i,j-1,k) + emf->dL[KDIR](i,j,k));
       double dR = 0.5*(emf->dR[KDIR](i,j-1,k) + emf->dR[KDIR](i,j,k));
 
-      #if CT_EMF_AVERAGE == UCT_HLL && defined(UCT_HLL_AXIS) && UCT_HLL_AXIS == KDIR
+      #if CT_EMF_AVERAGE == UCT_HLL && defined(GPLUTO_AXIAL_CT) && CT_USE_CR == YES && CT_AXIAL_DIR == KDIR
       reconstruct_hll_edge<JDIR>(data, grid, i, j, k, aL, aR, byL(k), byR(k));
       #endif
       double phi = dR*byR(k) - dL*byL(k);
@@ -1025,7 +1025,7 @@ emf->Ex3e_phiy(i,j,k) = phi;
 }
 
 ////////////////////////////////////////////////////////////////////////
-#ifdef CT_AXIAL_DIR
+#ifdef GPLUTO_AXIAL_CT
 
 namespace {
 
@@ -1147,24 +1147,33 @@ inline const double *plane_weights(const Data *d,const Grid *g,const RBox *box) 
   const double gamma=d->run_config->gamma;
   const double enthalpy_factor=gamma/(gamma-1.);
   const Index lo{box->ibeg,box->jbeg,box->kbeg},hi{box->iend,box->jend,box->kend};
+  // The transverse max of cell layer f is shared by faces f and f+1.
+  // Cache only complete layers. An early exit certifies this face only.
+  double previous=0.;
+  bool complete=false;
   for(int f=lo[D];f<=hi[D]+1;f++){
-    double nt=0.,na=0.;
+    double nt=complete?previous:0.,na=0.,current=0.;
     const Index base=lo.shift<D>(f-lo[D]);
+    bool stopped=false;
     for(int y=lo[S];y<=hi[S];y++){
       const Index row=base.shift<S>(y-lo[S]);
       for(int x=lo[P];x<=hi[P];x++){
         const Index right=row.shift<P>(x-lo[P]);
         na=fmax(na,variation(d,right.shift<D>(-1),right,enthalpy_factor));
-        for(int l=-1;l<=0;l++){
-          // Include transverse MPI seams but exclude physical ghost pairs.
-          const Index q=right.shift<D>(l);
-          if(x>firstP)nt=fmax(nt,variation(d,q,q.shift<P>(-1),enthalpy_factor));
-          if(y>firstS)nt=fmax(nt,variation(d,q,q.shift<S>(-1),enthalpy_factor));
-        }
-        if(nt>=limit && na>=limit)break;
+        auto transverse=[&](Index q,double m){
+          if(x>firstP)m=fmax(m,variation(d,q,q.shift<P>(-1),enthalpy_factor));
+          if(y>firstS)m=fmax(m,variation(d,q,q.shift<S>(-1),enthalpy_factor));
+          return m;
+        };
+        if(!complete)nt=transverse(right.shift<D>(-1),nt);
+        current=transverse(right,current);
+        if((nt>=limit || current>=limit) && na>=limit){stopped=true;break;}
       }
-      if(nt>=limit && na>=limit)break;
+      if(stopped)break;
     }
+    nt=fmax(nt,current);
+    complete=!stopped;
+    previous=current;
     maxima[2*(f+start)]=nt;
     maxima[2*(f+start)+1]=na;
   }
@@ -1252,7 +1261,7 @@ inline double edge(const Data *d,const EMF *emf,const Grid *g,int i,int j,int k,
   const double magnetic_enthalpy=w+ig*bb+vb*vb;
   double corrected=0.;
   bool use_corrected=false;
-  if constexpr(C!=D) {
+  if constexpr(CT_USE_CR == YES && C!=D) {
     auto apply_correction=[&]() {
       constexpr int T=3-D-C;
       constexpr double sign=D==B?1.:-1.;
@@ -1318,55 +1327,20 @@ inline double edge(const Data *d,const EMF *emf,const Grid *g,int i,int j,int k,
 
 #endif
 
-inline double coherence(const Data *data, Index upstream)
-{
-  const auto &v = data->Vc;
-  double q = 1.0;
-
-  // Include both one-sided intervals, since a single velocity jump can be
-  // hidden when the two outer states agree.
-  for (int side = -1; side <= 1; side += 2) {
-    double left = 1.0, right = 1.0, cross = 1.0, dv2 = 0.0, proj = 0.0;
-    for (int n = VX1; n <= VX3; ++n) {
-      const double x = upstream.get(v, n);
-      const double y = upstream.shift<D>(side).get(v, n);
-      left  -= x*x;
-      right -= y*y;
-      cross -= x*y;
-      dv2   += (y - x)*(y - x);
-      proj  += x*(y - x);
-    }
-    if (left <= 0.0 || right <= 0.0 || cross <= 0.0) return 0.0;
-
-    const double jump = (left*dv2 + proj*proj)/(cross*cross);
-    const auto sound2 = [&](Index x) {
-      const double p = x.get(v, PRS);
-      const double gamma = data->run_config->gamma;
-      return gamma*p/(x.get(v, RHO) + gamma/(gamma - 1.0)*p);
-    };
-    const double scale = std::min(sound2(upstream),
-                                  sound2(upstream.shift<D>(side)));
-    if (!(scale > jump)) return 0.0;
-    const double s = 1.0 - jump/scale;
-    q = std::min(q, s*s);
-  }
-
-  // Smoothly attenuate the correction in relativistic shear.
-  const double q2 = q*q;
-  return q2*q2;
-}
-
 } // namespace
 
 #ifdef GPLUTO_CUCTR
 // Construct edge electric fields from the final signed FV magnetic fluxes.
 void CT_EMF_CUCTR(const Data *d, const EMF *emf, Grid *g, RBox *box)
 {
-  const double *weights=plane_weights(d,g,box);
   for(int k=box->kbeg;k<=box->kend+1;k++)
   for(int j=box->jbeg;j<=box->jend+1;j++)
   for(int i=box->ibeg;i<=box->iend+1;i++){
-    const double weight=weights[Index{i,j,k}[D]];
+#if CT_USE_CR == YES
+    const double weight=axial_weights[Index{i,j,k}[D]];
+#else
+    constexpr double weight=0.;
+#endif
     if(i<=box->iend)emf->Ee[0](i,j,k)=edge<1,2>(d,emf,g,i,j,k,weight);
     if(j<=box->jend)emf->Ee[1](i,j,k)=edge<2,0>(d,emf,g,i,j,k,weight);
     if(k<=box->kend)emf->Ee[2](i,j,k)=edge<0,1>(d,emf,g,i,j,k,weight);
@@ -1375,7 +1349,7 @@ void CT_EMF_CUCTR(const Data *d, const EMF *emf, Grid *g, RBox *box)
 
 #endif
 
-#if CT_EMF_AVERAGE == UCT_HLL
+#if CT_USE_CR == YES
 // The isotropic upper bound on the fast speed is (w*c_s^2+b^2)/(w+b^2).
 // If even this cone is one-sided, the axial FV check needs no quartic.
 // Near the bound, or for a wider cone, use the usual characteristics.
@@ -1399,10 +1373,8 @@ static inline bool axial_fast_cone_is_one_sided(const State &state)
 // The solver builds its own conserved states, CFL bound and physical fluxes.
 void CT_ReconstructAxialFaces(Data *data, Grid *grid, RBox *box, const RBox *domain)
 {
-#if CT_EMF_AVERAGE == UCT_HLL
-  // Compute once per RK stage, before the axial sweep, on the active domain.
+  // Compute once per stage for both FV and CT, reuse on FOFC retries.
   const double *weights = plane_weights(data, grid, domain);
-#endif
   if (data->use_flat) return;
   int ni, nj, ib, ie, jb, je, kb, ke;
   ARRAY_STRIDES(grid, D, ni, nj);
@@ -1419,13 +1391,8 @@ void CT_ReconstructAxialFaces(Data *data, Grid *grid, RBox *box, const RBox *dom
       Ary2D vl(data->sweep->vL + offset, ni, NVAR);
       Ary2D vr(data->sweep->vR + offset, ni, NVAR);
       for (int i = ib; i <= ie + 1; ++i) {
-#if CT_EMF_AVERAGE == UCT_HLL
-        const double plane = weights[i];
-        if (plane <= 0.) continue;
-#else
-        constexpr double plane = 1.;
-        if (!regular(grid, i)) continue;
-#endif
+        const double weight = weights[i];
+        if (weight <= 0.) continue;
         // Fast waves bracket v_n. Opposing normal velocities cannot
         // produce a one-sided fan. Do not use a solver's viscosity speed.
         const double a = vl(i, VX1+D), b = vr(i, VX1+D);
@@ -1437,8 +1404,6 @@ void CT_ReconstructAxialFaces(Data *data, Grid *grid, RBox *box, const RBox *dom
         const unsigned flags = up.shift<D>(-1).get(data->flag) | up.get(data->flag)
                              | up.shift<D>(1).get(data->flag);
         if (flags & mask) continue;
-        const double weight = plane * coherence(data, up);
-        if (!(weight > 0.0)) continue;
 
         // Test one physical state at a time, equivalent to the Davis
         // bounds used by HLL_Speed. Recheck only the changed state.
@@ -1446,7 +1411,7 @@ void CT_ReconstructAxialFaces(Data *data, Grid *grid, RBox *box, const RBox *dom
         State state{};
         state.v = v;
         auto one_sided = [&]() {
-#if CT_EMF_AVERAGE == UCT_HLL
+#if CT_USE_CR == YES
           if (axial_fast_cone_is_one_sided(state)) return true;
 #endif
           double lo, hi;
@@ -1474,4 +1439,4 @@ void CT_ReconstructAxialFaces(Data *data, Grid *grid, RBox *box, const RBox *dom
     }
   }
 }
-#endif // CT_AXIAL_DIR
+#endif // GPLUTO_AXIAL_CT
